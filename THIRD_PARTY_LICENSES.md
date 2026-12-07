@@ -232,6 +232,7 @@ limitations under the License.
 
 - `env_filter` (MIT OR Apache-2.0): https://github.com/rust-cli/env_logger
 - `env_logger` (MIT OR Apache-2.0): https://github.com/rust-cli/env_logger
+  - Copyright Individual contributors
 - `equivalent` (Apache-2.0 OR MIT): https://github.com/indexmap-rs/equivalent
 - `erased-serde` (MIT OR Apache-2.0): https://github.com/dtolnay/erased-serde
 - `errno` (MIT OR Apache-2.0): https://github.com/lambda-fairy/rust-errno
@@ -408,7 +409,7 @@ limitations under the License.
 - `pkg-config` (MIT OR Apache-2.0): https://github.com/rust-lang/pkg-config-rs
 - `png` (MIT OR Apache-2.0): https://github.com/image-rs/image-png
 - `polling` (Apache-2.0 OR MIT): https://github.com/smol-rs/polling
-- `pollster` (Apache-2.0 OR MIT): https://github.com/zesterer/pollster
+- `pollster` (MIT OR Apache-2.0): https://github.com/zesterer/pollster
 - `powerfmt` (MIT OR Apache-2.0): https://github.com/jhpratt/powerfmt
   - Copyright 2023 Jacob Pratt et al.
 - `ppmd-turbo` (Apache-2.0): https://github.com/scryer-media/ppmd-turbo
