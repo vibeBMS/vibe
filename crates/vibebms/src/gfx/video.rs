@@ -407,13 +407,20 @@ mod native {
             // nothing is read or run before a frame is due
             assert!(v.run.is_none() && v.size.get().is_none());
             assert!(v.advance(-1).is_none() && v.run.is_none());
+            // the frame of `ms`, waiting for ffmpeg to read that far: it
+            // stops at the frame, so the wait is a bound on a loaded
+            // machine (a count of turns was not one: 400 of them are 2 s
+            // of sleep, which a busy machine takes to start ffmpeg)
             let at = |v: &mut Video, ms: i64| {
                 let mut last = None;
-                for _ in 0..400 {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                loop {
                     if let Some(f) = v.advance(ms) {
                         last = Some(f);
                     }
-                    if v.shown == ms * FPS as i64 / 1000 - v.base {
+                    if v.shown == ms * FPS as i64 / 1000 - v.base
+                        || std::time::Instant::now() >= until
+                    {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
