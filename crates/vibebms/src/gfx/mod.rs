@@ -11,6 +11,7 @@ mod image;
 mod jobs;
 #[cfg(desktop)]
 mod offscreen;
+pub mod soft;
 pub mod text;
 mod texture;
 pub mod theme;

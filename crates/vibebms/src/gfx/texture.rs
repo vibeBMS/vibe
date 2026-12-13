@@ -7,9 +7,13 @@ use super::{TexId, ATLAS, ATLAS_SIZE};
 /// images in and a frame's batch names. They are made on the GPU's device
 /// ([`super::Gpu`] draws from them); without one (tests) a texture is its
 /// size only, so that frames can be recorded where nothing draws them.
+/// Textures that keep their pixels ([`Gfx::in_memory`]) can be drawn
+/// without a GPU ([`super::soft`]).
 pub struct Gfx {
     dev: Option<TexDevice>,
     pub(super) textures: Vec<Option<Texture>>,
+    /// Each texture keeps its RGBA bytes too.
+    keep: bool,
 }
 
 /// What textures are made with: the device and queue, and the layout and
@@ -24,8 +28,10 @@ pub(super) struct TexDevice {
 pub(super) struct Texture {
     /// (`None` without a device)
     pub gpu: Option<GpuTexture>,
-    w: u32,
-    h: u32,
+    /// Its RGBA rows, at its own size, where pixels are kept.
+    pub pixels: Option<std::cell::RefCell<Vec<u8>>>,
+    pub(super) w: u32,
+    pub(super) h: u32,
 }
 
 pub(super) struct GpuTexture {
@@ -44,17 +50,47 @@ impl Gfx {
         Gfx::with(None)
     }
 
+    /// Textures with no device that keep their pixels: what a frame drew
+    /// can be drawn on the CPU ([`super::soft::rasterize`]). No image is
+    /// scaled down to a GPU's largest texture.
+    pub fn in_memory() -> Gfx {
+        let mut g = Gfx {
+            dev: None,
+            textures: Vec::new(),
+            keep: true,
+        };
+        g.make_atlas();
+        g
+    }
+
+    /// From here on (right after it was made: what its textures held
+    /// before is not known) each texture keeps its pixels too, so that a
+    /// frame can be drawn both on the GPU and on the CPU.
+    pub fn keep_pixels(&mut self) {
+        self.keep = true;
+        for t in self.textures.iter_mut().flatten() {
+            let n = (t.w as usize) * (t.h as usize) * 4;
+            t.pixels.get_or_insert_with(|| vec![0; n].into());
+        }
+        self.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
+    }
+
     fn with(dev: Option<TexDevice>) -> Gfx {
         let mut g = Gfx {
             dev,
             textures: Vec::new(),
+            keep: false,
         };
+        g.make_atlas();
+        g
+    }
+
+    fn make_atlas(&mut self) {
         // atlas: transparent (wgpu makes textures zeroed: nothing to
         // upload) with a white block in the corner
-        let id = g.create_texture(ATLAS_SIZE, ATLAS_SIZE, &[]);
+        let id = self.create_texture(ATLAS_SIZE, ATLAS_SIZE, &[]);
         debug_assert_eq!(id, ATLAS);
-        g.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
-        g
+        self.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
     }
 
     /// The size a `w`×`h` image is stored at: scaled down to the GPU's
@@ -77,7 +113,9 @@ impl Gfx {
             log::warn!("{w}x{h} image is larger than the GPU allows; scaled to {sw}x{sh}");
         }
         let gpu = self.dev.as_ref().map(|d| d.texture(sw, sh));
-        let t = Texture { gpu, w, h };
+        let n = (w as usize) * (h as usize) * 4;
+        let pixels = self.keep.then(|| vec![0; n].into());
+        let t = Texture { gpu, pixels, w, h };
         let id = match self.textures.iter().position(|t| t.is_none()) {
             Some(i) => {
                 self.textures[i] = Some(t);
@@ -93,6 +131,9 @@ impl Gfx {
     }
 
     pub fn update_texture(&self, id: TexId, x: u32, y: u32, w: u32, h: u32, rgba: &[u8]) {
+        if let Some(Some(t)) = self.textures.get(id) {
+            t.keep(x, y, w, h, rgba);
+        }
         let (Some(dev), Some(Some(t @ Texture { gpu: Some(gt), .. }))) =
             (&self.dev, self.textures.get(id))
         else {
@@ -150,6 +191,27 @@ impl Gfx {
             if let Some(t) = self.textures.get_mut(id) {
                 *t = None;
             }
+        }
+    }
+}
+
+impl Texture {
+    /// `rgba` (`w`×`h`) written at (`x`, `y`) into the pixels it keeps,
+    /// as far as it reaches.
+    fn keep(&self, x: u32, y: u32, w: u32, h: u32, rgba: &[u8]) {
+        let Some(px) = &self.pixels else {
+            return;
+        };
+        let short = rgba.len() < (w as usize) * (h as usize) * 4;
+        if w == 0 || h == 0 || short || x >= self.w || y >= self.h {
+            return;
+        }
+        let mut px = px.borrow_mut();
+        let cols = (w.min(self.w.saturating_sub(x)) as usize) * 4;
+        for row in 0..h.min(self.h.saturating_sub(y)) {
+            let from = row as usize * w as usize * 4;
+            let to = ((y + row) as usize * self.w as usize + x as usize) * 4;
+            px[to..to + cols].copy_from_slice(&rgba[from..from + cols]);
         }
     }
 }
