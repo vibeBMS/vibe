@@ -3,7 +3,7 @@
 use super::model::{Dst, Key, Src};
 use super::state::SkinState;
 use super::types::Acc;
-use crate::gfx::Rect;
+use crate::geom::Rect;
 
 impl Src {
     pub fn frame(&self, now: i64, st: &dyn SkinState) -> Option<[f32; 4]> {
@@ -34,7 +34,7 @@ pub struct Frame {
     pub rect: Rect,
     pub color: [f32; 4],
     pub angle: f32,
-    pub blend: crate::gfx::Blend,
+    pub blend: crate::geom::Blend,
     /// Rotation centre as a fraction of the rect (y down).
     pub center: (f32, f32),
 }
@@ -101,7 +101,7 @@ impl Dst {
                 }
                 (
                     a.rect.lerp(b.rect, r),
-                    crate::gfx::mix(a.color, b.color, r),
+                    crate::geom::mix(a.color, b.color, r),
                     a.angle + (b.angle - a.angle) * r,
                 )
             }

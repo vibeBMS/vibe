@@ -10,7 +10,7 @@ shows this file, its own licence and THIRD_PARTY_LICENSES.md itself, compiled in
 
 ## Lua 5.4
 
-`crates/vibebms/src/skin/luapat.rs` is a port of Lua's pattern matcher
+`crates/vibebms-skin/src/luapat.rs` is a port of Lua's pattern matcher
 (`lstrlib.c`); the Lua interpreter itself is linked through mlua, and every
 build compiles the lua-src crate's copy of Lua 5.4's sources, unmodified
 (lua-src: MIT, Aleksandr Orlenko): mlua on every target but the web, and

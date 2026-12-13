@@ -155,7 +155,11 @@ without wasm-opt, plus the CJK fonts (see Reproducible builds).
   `platform/`, `app/` and `browser/`, the lines of code with a platform condition (a `cfg` naming a target or one of
   `build.rs`'s groups, such as `desktop`), and apart from them the lines naming a constant that stands for one
   (`platform::IS_WEB`, `ctx::IN_APP_BROWSER`): a count above the one the script lists fails (put the difference behind
-  `platform/`), and so does one below it, so the listed number is lowered.
+  `platform/`), and so does one below it, so the listed number is lowered. Skins' parsing, loading and scripting
+  (and the image and archive formats skins come in) are in their own crate, `crates/vibebms-skin`, below the app: the
+  compiler, not only the script, keeps them from using the app. They read files through `vibebms_skin::fs`, which the
+  app points at its own file system (`skin::install`, at start); the app's `skin/` draws them and re-exports the
+  crate, and its `formats/` re-exports the formats.
 - The logo and icons: `tools/gen_logo.py` (fonttools, cairosvg, Pillow) writes `assets/logo/` and the platforms'
   icons.
 

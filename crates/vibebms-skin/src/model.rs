@@ -6,7 +6,7 @@ use super::options::CustomOption;
 use super::style::{BitmapFont, NumberStyle, TextStyle};
 use super::types::{Acc, Dir, SkinSelectInfo, SkinType, Stretch};
 use super::{guard, script};
-use crate::gfx::Rect;
+use crate::geom::Rect;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use vibebms_core::judge::Judge;
@@ -49,7 +49,7 @@ pub struct Key {
 pub struct Dst {
     pub keys: Vec<Key>,
     pub acc: Acc,
-    pub blend: crate::gfx::Blend,
+    pub blend: crate::geom::Blend,
     pub center: usize,
     pub loop_ms: i64,
     pub timer: i32,

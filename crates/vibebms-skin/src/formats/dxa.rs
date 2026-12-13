@@ -237,13 +237,15 @@ pub fn clear_cache() {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// (`testkit`: what the game's tests read archives from.)
+#[cfg(any(test, feature = "testkit"))]
+pub mod tests {
+    #[cfg_attr(not(test), allow(unused_imports))]
     use super::*;
 
     /// Build a v3 archive: one stored file in the root and one compressed
     /// file in a sub folder.
-    pub(crate) fn archive() -> Vec<u8> {
+    pub fn archive() -> Vec<u8> {
         let mut names = Vec::new();
         let mut name = |s: &str| {
             let off = names.len();
@@ -320,6 +322,7 @@ pub(crate) mod tests {
 
     /// An archive of `n` directories that all list one table: themselves
     /// and `n` files, so `n` × `n` paths out of 2 `n` entries.
+    #[cfg(test)]
     fn sharing(n: usize) -> Vec<u8> {
         fn name(names: &mut Vec<u8>, s: &str) -> usize {
             let off = names.len();

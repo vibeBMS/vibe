@@ -454,7 +454,7 @@ package.loaded.io = io
     /// to beatoraja's folder (`skin/<theme>/...`, whatever the theme
     /// folder is called here); `lua_only` admits Lua files only.
     fn resolve(dir: &Path, root: &Path, name: &str, lua_only: bool) -> Option<std::path::PathBuf> {
-        use crate::platform::vfs;
+        use crate::fs;
         let name = name.replace('\\', "/");
         // (the folder a name is taken from, the name)
         let mut cands = vec![(Path::new(""), name.as_str())];
@@ -469,7 +469,7 @@ package.loaded.io = io
                 if let Some(t) = tail {
                     cands.push((a, t));
                 }
-                if vfs::normalize(a) == *root {
+                if fs::normalize(a) == *root {
                     break;
                 }
             }
@@ -478,15 +478,15 @@ package.loaded.io = io
             .into_iter()
             // a name that leads out of `root` is dropped before anything
             // is looked for on the disk
-            .filter_map(|(from, name)| vfs::within(root, from, name))
-            .map(|c| vfs::resolve_case(&c))
+            .filter_map(|(from, name)| fs::within(root, from, name))
+            .map(|c| fs::resolve_case(&c))
             .filter(|c| {
                 !lua_only
                     || c.extension().is_some_and(|e| {
                         e.eq_ignore_ascii_case("lua") || e.eq_ignore_ascii_case("luaskin")
                     })
             })
-            .find(|c| vfs::is_file(c) && really_inside(c, root))
+            .find(|c| fs::is_file(c) && really_inside(c, root))
     }
 
     /// `path` is inside `root` once links are followed (a link in the skin
@@ -539,16 +539,16 @@ return fns
     /// skin's table as a load does, a few megabytes for real skins.
     const HEADER_MEMORY: usize = 64 << 20;
     /// Time a skin may take to load.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testkit")))]
     pub const LOAD_TIME: Duration = Duration::from_secs(10);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub const LOAD_TIME: Duration = Duration::from_secs(3);
     /// Time a Lua skin may take to say what it is (its type, name and
     /// options: it runs for them when skins are listed, before it is
     /// chosen).
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testkit")))]
     pub const HEADER_TIME: Duration = Duration::from_secs(2);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     pub const HEADER_TIME: Duration = Duration::from_millis(100);
     /// What a skin's code may take until its first frame.
     #[derive(Clone, Copy, Debug)]
@@ -579,9 +579,9 @@ return fns
     /// that take most of each frame, each under `FRAME_TIME`, would hold
     /// the game at a few frames a second as surely as those out of time.
     const SLOW_FRAME: Duration = Duration::from_millis(100);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testkit")))]
     const BUSY_WINDOW: Duration = Duration::from_secs(10);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testkit"))]
     const BUSY_WINDOW: Duration = Duration::from_secs(1);
     /// Lua instructions between two looks at the clock (one instruction
     /// on a long string can take tens of milliseconds).
@@ -944,8 +944,7 @@ end
     /// hook).
     fn source<'a>(lua: &'a Lua, path: &Path) -> mlua::Result<mlua::chunk::Chunk<'a>> {
         in_time(lua)?;
-        let src =
-            crate::skin::load::read_text(path).map_err(|e| mlua::Error::runtime(e.to_string()))?;
+        let src = crate::load::read_text(path).map_err(|e| mlua::Error::runtime(e.to_string()))?;
         Ok(text_chunk(lua, src, path))
     }
 
@@ -992,7 +991,7 @@ end
             install(&lua, &vb, &frame)?;
             // `require`, `dofile`, `loadfile` and `io` read files below the
             // skins folder only (`Home`)
-            let root = crate::platform::vfs::normalize(&home.root);
+            let root = crate::fs::normalize(&home.root);
             let base = home.dir.clone();
             let find = {
                 let (root, base) = (root.clone(), base.clone());
@@ -1056,7 +1055,7 @@ end
             // io reads the skin's files; what scripts write goes nowhere
             let read = lua.create_function(move |lua, p: String| {
                 in_time(lua)?;
-                let data = find(&p, false).and_then(|p| crate::skin::load::read_text(&p).ok());
+                let data = find(&p, false).and_then(|p| crate::load::read_text(&p).ok());
                 match data {
                     Some(d) => Ok(LV::String(lua.create_string(d)?)),
                     None => Ok(LV::Nil),

@@ -3,6 +3,8 @@
 
 use super::{Color, Rect, TexId, ATLAS, WHITE_UV};
 use bytemuck::{Pod, Zeroable};
+// (skins name a draw's blend mode)
+pub use vibebms_skin::geom::Blend;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -10,34 +12,6 @@ pub struct Vertex {
     pub pos: [f32; 2],
     pub uv: [f32; 2],
     pub color: [f32; 4],
-}
-
-/// How a draw combines with what is below (skin blend modes).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Blend {
-    #[default]
-    Alpha,
-    Add,
-    /// below − source
-    Subtract,
-    /// below × source
-    Multiply,
-    /// inverts what is below
-    Invert,
-}
-
-impl Blend {
-    /// LR2 / beatoraja `blend` value (1 = alpha, 2 add, 3 subtract,
-    /// 4 multiply, 9 invert).
-    pub fn from_skin(v: i32) -> Blend {
-        match v {
-            2 => Blend::Add,
-            3 => Blend::Subtract,
-            4 => Blend::Multiply,
-            9 => Blend::Invert,
-            _ => Blend::Alpha,
-        }
-    }
 }
 
 /// How distance-field glyphs are drawn (see `fs_sdf` in the shader):
@@ -351,5 +325,27 @@ impl Batch {
             );
             self.verts.extend_from_slice(&[o0, o1, i0, o1, i1, i0]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A draw's blend mode picks its pipeline by its place in `Blend`
+    /// (`Gpu`'s pipelines are made in that order).
+    #[test]
+    fn blend_modes_keep_their_places() {
+        let order = [
+            Blend::Alpha,
+            Blend::Add,
+            Blend::Subtract,
+            Blend::Multiply,
+            Blend::Invert,
+        ];
+        for (i, b) in order.into_iter().enumerate() {
+            assert_eq!(b as usize, i, "{b:?}");
+        }
+        assert_eq!(Blend::default(), Blend::Alpha);
     }
 }

@@ -5,6 +5,8 @@ use super::Xf;
 use crate::gfx::{Draw, Gfx, ImageJobs, ImageTex, Rect, TexId};
 use crate::skin::script::Overlay;
 use crate::skin::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// An image's texture, and its size (what the image's frames are given in).
 #[derive(Clone, Copy)]

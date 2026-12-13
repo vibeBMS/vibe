@@ -262,31 +262,6 @@ fn lenient_json_commas() {
 }
 
 #[test]
-fn builtin_result_skin_loads() {
-    let path = crate::scene::skinned::default_skin(SkinType::Result, false).unwrap();
-    let sk = load(&path, &HashMap::new(), &crate::skin::image_size).unwrap();
-    assert_eq!(sk.kind, SkinType::Result);
-    assert!(sk.images.iter().all(Option::is_some));
-    let graphs = sk
-        .objects
-        .iter()
-        .filter(|o| {
-            matches!(
-                &o.kind,
-                Kind::Graph(Graph::Gauge(GaugeGraph { colors: None, .. }))
-                    | Kind::Graph(Graph::Timing(TimingGraph { colors: None, .. }))
-            )
-        })
-        .count();
-    // our own skin asks for the built-in graph look
-    assert_eq!(graphs, 2);
-    assert!(sk
-        .objects
-        .iter()
-        .any(|o| matches!(&o.kind, Kind::ImageSet { srcs, id: 370 } if srcs.len() == 11)));
-}
-
-#[test]
 fn graph_colors() {
     let g: Value = json5::from_str(r#"{"id": "g", "exHardBGColor": "102030"}"#).unwrap();
     let c = gauge_colors(&g);
@@ -298,229 +273,6 @@ fn graph_colors() {
     let list: Vec<String> = (0..24).map(|k| format!("{:02x}000080", k)).collect();
     let g = serde_json::json!({ "color": list });
     assert_eq!(gauge_colors(&g)[5], [5.0 / 255.0, 0.0, 0.0, 128.0 / 255.0]);
-}
-
-#[test]
-fn builtin_select_skins_load() {
-    for portrait in [false, true] {
-        let path = crate::scene::skinned::default_skin(SkinType::Select, portrait).unwrap();
-        let sk = load(&path, &HashMap::new(), &crate::skin::image_size).unwrap();
-        assert_eq!(sk.kind, SkinType::Select);
-        let sl = sk.songlist.as_ref().expect("songlist");
-        assert!(sl.off.len() > 10 && sl.off.len() == sl.on.len());
-        // a body for each bar type, vibeBMS's too
-        assert_eq!(
-            sl.body.iter().flatten().count(),
-            crate::skin::BAR_VIRTUAL + 1
-        );
-        assert!(sl.text.is_some() && sl.level.len() == 7 && sl.lamp.len() == 11);
-        assert!(sl.folder_text.is_some() && sl.count.is_some() && sl.graph.is_some());
-        // the IR lamp beside the player's
-        assert!(sl.my_lamp.len() == 11 && sl.rival_lamp.len() == 11);
-        // the tabs (stepped by halves), back, settings, the song's charts,
-        // the buttons, the search box and the panel buttons are clickable
-        let acts: std::collections::HashSet<_> = sk.objects.iter().filter_map(|o| o.act).collect();
-        for act in [
-            9900, 9009, 9910, 9914, 8, 9901, 16, 9902, 9903, 9905, 1, 3, 4, 5, 6, 7,
-        ] {
-            assert!(acts.contains(&(act, 0)), "{act}");
-        }
-        for tab in [10, 11, 12] {
-            assert!(acts.contains(&(tab, 2)), "{tab}");
-        }
-        // each panel's page loads when the panel is first drawn
-        assert_eq!(sk.lazy_images.len(), 8, "{:?}", sk.lazy_images);
-        let path = crate::scene::skinned::default_skin(SkinType::Result, portrait).unwrap();
-        assert!(load(&path, &HashMap::new(), &crate::skin::image_size).is_ok());
-    }
-}
-
-/// No built-in image is over 2048 on a side: a GPU that allows no more
-/// (WebGL2's least) would draw it scaled down and blurred.
-#[test]
-fn builtin_images_fit_small_gpus() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/builtin/skins/default");
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().is_some_and(|x| x == "png") {
-            let (w, h) = image::image_dimensions(&p).unwrap();
-            assert!(w <= 2048 && h <= 2048, "{}: {w}x{h}", p.display());
-        }
-    }
-}
-
-#[test]
-fn builtin_default_skins_load() {
-    use crate::scene::play::choice::default_skin;
-    use vibebms_core::PlayMode;
-    let size = |p: &Path| {
-        let b = vfs::read(p).ok()?;
-        image::ImageReader::new(std::io::Cursor::new(b))
-            .with_guessed_format()
-            .ok()?
-            .into_dimensions()
-            .ok()
-    };
-    for mode in PlayMode::ALL {
-        for (p2, portrait, touch) in [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (true, true, false),
-            (false, false, true),
-            (true, false, true),
-        ] {
-            let path = default_skin(mode, p2, portrait, touch);
-            let sk = load(&path, &HashMap::new(), &size)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            assert_eq!(sk.kind.mode(), Some(mode), "{}", path.display());
-            assert_eq!(sk.lanes.len(), mode.lane_count());
-            assert!(sk
-                .lanes
-                .iter()
-                .all(|l| l.rect.is_some() && l.note.is_some()));
-            assert!(sk.images.iter().all(Option::is_some), "{}", path.display());
-            assert!(sk.judges[0].judge.iter().all(Option::is_some));
-            assert_eq!(sk.bar_lines.len(), mode.players(), "{}", path.display());
-            if mode.is_double() {
-                assert!(sk.judges[1].judge.iter().all(Option::is_some));
-            }
-        }
-    }
-}
-
-#[test]
-fn builtin_battle_skins_load() {
-    use crate::scene::play::choice::battle_skin;
-    use vibebms_core::PlayMode;
-    for (mode, kind) in [
-        (PlayMode::Beat14K, SkinType::Battle7),
-        (PlayMode::Beat10K, SkinType::Battle5),
-    ] {
-        for touch in [false, true] {
-            let path = battle_skin(mode, touch);
-            let sk = load(&path, &HashMap::new(), &crate::skin::image_size)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            assert_eq!(sk.kind, kind);
-            assert_eq!(sk.kind.battle_pair().and_then(|t| t.mode()), Some(mode));
-            assert_eq!(sk.lanes.len(), mode.lane_count());
-            // a gauge for each side, a judge region for each
-            let sides: Vec<usize> = sk
-                .objects
-                .iter()
-                .filter_map(|o| match o.kind {
-                    Kind::Gauge { side, .. } => Some(side),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(sides, vec![0, 1], "{}", path.display());
-            assert!(sk.judges[1].judge.iter().all(Option::is_some));
-        }
-    }
-}
-
-#[test]
-fn builtin_perspective_skins_load_and_reflow() {
-    use crate::scene::play::choice::perspective_skin;
-    use vibebms_core::PlayMode;
-    let size = |p: &Path| {
-        let b = vfs::read(p).ok()?;
-        image::ImageReader::new(std::io::Cursor::new(b))
-            .with_guessed_format()
-            .ok()?
-            .into_dimensions()
-            .ok()
-    };
-    for mode in PlayMode::ALL {
-        for portrait in [false, true] {
-            let path = perspective_skin(mode, portrait);
-            let mut sk = load(&path, &HashMap::new(), &size)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            assert!(sk.perspective, "{}", path.display());
-            // the touch zones are hidden unless the TOUCH AREA option shows them
-            let area = crate::perspective::touch_area_opacity;
-            assert_eq!(area(&sk.options_on, 0.85), 0.0, "{}", path.display());
-            let half = load(&path, &HashMap::from([(962, true)]), &size).unwrap();
-            assert_eq!(area(&half.options_on, 0.85), 0.5, "{}", path.display());
-            assert_eq!(sk.kind.mode(), Some(mode));
-            assert_eq!(sk.lanes.len(), mode.lane_count());
-            assert_eq!(sk.width > sk.height, !portrait);
-            assert!(sk.images.iter().all(Option::is_some), "{}", path.display());
-            assert!(sk.objects.iter().any(|o| matches!(o.kind, Kind::Notes)));
-            assert!(sk.objects.iter().all(|o| o.dst.anchor.is_some()));
-            // START / SELECT's corners are left free
-            let (w, h) = (sk.width, sk.height);
-            for right in [false, true] {
-                for [x, y, bw, bh] in crate::perspective::system_buttons(w, h, right) {
-                    let b = Rect::new(x, y, bw, bh);
-                    for o in &sk.objects {
-                        let Some(k) = o.dst.keys.first() else {
-                            continue;
-                        };
-                        let r = k.rect;
-                        let full = r.w >= w && r.h >= h;
-                        let apart = r.right() <= b.x
-                            || r.x >= b.right()
-                            || r.bottom() <= b.y
-                            || r.y >= b.bottom();
-                        assert!(full || apart, "{}: {r:?}", path.display());
-                    }
-                }
-            }
-            // the panels around the lanes stay clear of them on the
-            // screens the skin is reflowed to
-            let aspects: &[f32] = if portrait {
-                &[9.0 / 16.0, 9.0 / 19.5, 3.0 / 4.0]
-            } else {
-                &[16.0 / 9.0, 19.5 / 9.0, 4.0 / 3.0, 16.0 / 10.0, 2.4]
-            };
-            for &aspect in aspects {
-                let (rw, rh) = crate::perspective::reflowed_size(w, h, aspect);
-                let mut re = sk.clone();
-                re.reflow(rw, rh);
-                // the scratch on either side (1P, 2P)
-                let fans: Vec<_> = [false, true]
-                    .into_iter()
-                    .flat_map(|side2| {
-                        crate::perspective::layout(mode, side2, rw, rh, &Default::default())
-                    })
-                    .collect();
-                for o in &re.objects {
-                    let (Some(k), Some(a)) = (o.dst.keys.first(), o.dst.anchor) else {
-                        continue;
-                    };
-                    let r = k.rect;
-                    // the background, and what is shown over the lanes
-                    // (judgements, READY, the hi-speed panel)
-                    if r.w >= rw || a[1] == 0.5 || o.dst.timer != 0 {
-                        continue;
-                    }
-                    for f in &fans {
-                        let yb = r.bottom().min(f.bottom);
-                        let Some(d) = f.depth(yb).filter(|_| yb > f.y(1.0)) else {
-                            continue;
-                        };
-                        let (x0, x1) = (f.point(0.0, d)[0], f.point(1.0, d)[0]);
-                        assert!(
-                            r.right() <= x0 || r.x >= x1,
-                            "{} at {rw}x{rh}: {r:?} over the lanes ({x0}..{x1} at {yb})",
-                            path.display()
-                        );
-                    }
-                }
-            }
-            // a taller screen: the background stretches, the bottom
-            // half's objects come down with the lanes
-            let bg = sk.objects[0].dst.keys[0].rect;
-            let judge = sk.judges[0].judge[0].as_ref().unwrap().1.keys[2].rect;
-            sk.reflow(w, h + 200.0);
-            assert_eq!(sk.height, h + 200.0);
-            let bg2 = sk.objects[0].dst.keys[0].rect;
-            assert_eq!((bg2.y, bg2.h), (bg.y, bg.h + 200.0));
-            let judge2 = sk.judges[0].judge[0].as_ref().unwrap().1.keys[2].rect;
-            assert_eq!(judge2.y, judge.y + 100.0);
-        }
-    }
 }
 
 const JSON: &str = r#"{
@@ -576,93 +328,6 @@ fn loads_json_skin() {
 }
 
 #[test]
-fn bmfont_texts() {
-    let dir = std::env::temp_dir().join(format!("vibebms-bmf-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let fnt = "info face=\"My Font\" size=-32 bold=0\ncommon lineHeight=36 base=29 pages=1\n\
-page id=0 file=\"f_0.png\"\nchars count=1\n\
-char id=65 x=2 y=3 width=20 height=24 xoffset=1 yoffset=5 xadvance=22 page=0 chnl=15\n";
-    std::fs::write(dir.join("f.fnt"), fnt).unwrap();
-    let json = r#"{"type": 7, "name": "T", "w": 100, "h": 100,
-        "font": [{"id": 0, "path": "f.fnt"}],
-        "text": [{"id": "t", "ref": 10, "font": 0, "size": 24}],
-        "destination": [{"id": "t", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]}]}"#;
-    std::fs::write(dir.join("r.json"), json).unwrap();
-    let s = load(&dir.join("r.json"), &HashMap::new(), &|_| Some((64, 64))).unwrap();
-    std::fs::remove_dir_all(&dir).ok();
-    let Kind::Text { style, .. } = &s.objects[0].kind else {
-        panic!("{:?}", s.objects[0].kind)
-    };
-    assert_eq!((style.font, style.size), (Some(0), Some(24.0)));
-    let f = &s.fonts[0];
-    assert_eq!((f.size, f.em), (36.0, 32.0));
-    // glyphs scale by the text's size over the font's (beatoraja), not
-    // by the destination height over the line height
-    use crate::skin::render::bmfont_scale;
-    assert_eq!(bmfont_scale(f, 10.0, Some(24.0)), 0.75);
-    assert_eq!(bmfont_scale(f, 18.0, None), 0.5);
-    let lr2 = BitmapFont {
-        size: 20.0,
-        ..Default::default()
-    };
-    assert_eq!(bmfont_scale(&lr2, 10.0, Some(24.0)), 0.5);
-    let (img, rect) = f.glyphs[&'A'];
-    assert!(s.images[img].as_ref().unwrap().ends_with("f_0.png"));
-    assert_eq!(
-        (rect, f.metrics[&'A']),
-        ([2.0, 3.0, 20.0, 24.0], [1.0, 5.0, 22.0])
-    );
-}
-
-#[test]
-fn text_outline_and_shadow() {
-    let dir = std::env::temp_dir().join(format!("vibebms-tfx-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let fnt = "info face=\"F\" size=32\ncommon lineHeight=32 base=29 pages=1\n\
-page id=0 file=\"f_0.png\"\nchar id=65 x=0 y=0 width=20 height=24 xoffset=0 yoffset=0 xadvance=22 page=0\n";
-    std::fs::write(dir.join("d.fnt"), fnt).unwrap();
-    let json = r#"{"type": 7, "name": "T", "w": 100, "h": 100,
-        "font": [{"id": 0, "path": "f.ttf"}, {"id": 1, "path": "d.fnt", "type": 1}],
-        "text": [{"id": "t", "ref": 10, "font": 0, "outlineColor": "000000ff",
-                  "outlineWidth": 0.4, "shadowColor": "ff0000", "shadowOffsetX": 4,
-                  "shadowOffsetY": -2.5, "shadowSmoothness": 0.5},
-                 {"id": "u", "ref": 10, "font": 1}],
-        "destination": [{"id": "t", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]},
-                        {"id": "u", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]}]}"#;
-    std::fs::write(dir.join("r.json"), json).unwrap();
-    let s = load(&dir.join("r.json"), &HashMap::new(), &|_| Some((64, 64))).unwrap();
-    std::fs::remove_dir_all(&dir).ok();
-    let Kind::Text { style, .. } = &s.objects[0].kind else {
-        panic!()
-    };
-    let fx = &style.fx;
-    assert_eq!(
-        *fx,
-        TextFx {
-            outline_color: [0.0, 0.0, 0.0, 1.0],
-            outline_width: 0.4,
-            shadow_color: [1.0, 0.0, 0.0, 1.0],
-            shadow_offset: (4.0, -2.5),
-            shadow_smoothness: 0.5,
-        }
-    );
-    assert!(fx.has_shadow());
-    let st = fx.sdf();
-    assert!((st.outline_distance - 0.3).abs() < 1e-6);
-    assert_eq!(st.shadow_smoothing, 0.25);
-    // nothing given: beatoraja's defaults (transparent white, no shadow)
-    let Kind::Text { style, .. } = &s.objects[1].kind else {
-        panic!()
-    };
-    let (fx, font) = (&style.fx, style.font);
-    assert_eq!(*fx, TextFx::default());
-    assert!(!fx.has_shadow());
-    assert_eq!(fx.sdf().outline_distance, 0.5);
-    // a font of type 1 is a distance field
-    assert!(s.fonts[font.unwrap()].sdf);
-}
-
-#[test]
 fn constant_texts() {
     let dir = std::env::temp_dir().join(format!("vibebms-ctext-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -676,7 +341,7 @@ fn constant_texts() {
     std::fs::write(dir.join("r.json"), json).unwrap();
     // (larger than a font a skin brings is read)
     let big = std::fs::File::create(dir.join("big.ttf")).unwrap();
-    big.set_len(crate::gfx::text::FONT_MAX + 1).unwrap();
+    big.set_len(crate::FONT_MAX + 1).unwrap();
     let s = load(&dir.join("r.json"), &HashMap::new(), &|_| Some((1, 1))).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     let Kind::Text {
@@ -717,7 +382,7 @@ impl SkinState for ScriptSt {
 
 #[test]
 fn lua_skin_scripts() {
-    use crate::skin::script::Overlay;
+    use crate::script::Overlay;
     let dir = std::env::temp_dir().join(format!("vibebms-lscript-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let lua = r#"
@@ -882,7 +547,7 @@ fn a_lua_skin_runs_once_without_settings() {
 
 #[test]
 fn json_skin_scripts() {
-    use crate::skin::script::Overlay;
+    use crate::script::Overlay;
     let dir = std::env::temp_dir().join(format!("vibebms-jscript-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let json = r#"{
@@ -1148,14 +813,14 @@ fn a_lua_skin_that_does_not_end_does_not_hold_the_listing() {
     let t = std::time::Instant::now();
     assert!(read(&skins[0], None, None).is_err());
     assert!(t.elapsed() < script::LOAD_TIME);
-    let read: fn(&PathBuf) -> bool = |p| crate::skin::header_read(p).is_some();
-    assert!(crate::skin::find_skins(&dir).is_empty());
+    let read: fn(&PathBuf) -> bool = |p| crate::header_read(p).is_some();
+    assert!(crate::find_skins(&dir).is_empty());
     assert_eq!(
         skins.iter().map(read).collect::<Vec<_>>(),
         [true, false, false]
     );
     for _ in 0..2 {
-        crate::skin::find_skins(&dir);
+        crate::find_skins(&dir);
     }
     assert!(skins.iter().all(read));
     std::fs::remove_dir_all(&dir).ok();

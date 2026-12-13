@@ -9,11 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use super::arcfs;
 
-#[derive(Clone, Debug)]
-pub struct Entry {
-    pub path: PathBuf,
-    pub is_dir: bool,
-}
+// (what skins are read with: the skin crate reads through these, the path
+// rules are its)
+pub use vibebms_skin::fs::{ext_lower, inside, normalize, within, Entry, BUILTIN};
 
 /// Whether `p` is a file of a `config` folder (the root's, a profile's):
 /// the settings, which hold what the player typed in (a password too).
@@ -701,8 +699,7 @@ mod imp {
 pub use imp::*;
 
 /// Files compiled into the executable (the default skins), addressed as
-/// `<builtin>/...` — a name that cannot exist on any real file system.
-pub const BUILTIN: &str = "<builtin>";
+/// `<builtin>/...` ([`BUILTIN`]).
 static BUILTIN_FILES: include_dir::Dir =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/builtin");
 
@@ -887,115 +884,10 @@ pub(crate) fn read_capped(p: &Path, max: u64) -> io::Result<Vec<u8>> {
 /// on Windows name `Play\\x.png` for `play/x.png`); else `p`. A `*` in
 /// the file name is kept for globbing, its folder is resolved.
 pub fn resolve_case(p: &Path) -> PathBuf {
-    let wild = p
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().contains('*'));
-    if !wild && (is_file(p) || is_dir(p)) || builtin(p).is_some() {
+    if builtin(p).is_some() {
         return p.to_path_buf();
     }
-    let (dir, last) = match (wild, p.parent(), p.file_name()) {
-        (true, Some(d), Some(n)) => (d, Some(n)),
-        _ => (p, None),
-    };
-    let mut out = PathBuf::new();
-    for c in dir.components() {
-        let next = out.join(c);
-        if matches!(c, std::path::Component::Normal(_)) && !is_dir(&next) && !is_file(&next) {
-            let want = c.as_os_str().to_string_lossy().to_lowercase();
-            let found = read_dir(if out.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                &out
-            })
-            .ok()
-            .and_then(|es| {
-                es.into_iter().find(|e| {
-                    e.path
-                        .file_name()
-                        .is_some_and(|n| n.to_string_lossy().to_lowercase() == want)
-                })
-            });
-            match found {
-                Some(e) => out.push(e.path.file_name().unwrap_or_default()),
-                None => return p.to_path_buf(),
-            }
-        } else {
-            out = next;
-        }
-    }
-    match last {
-        Some(n) => out.join(n),
-        None => out,
-    }
-}
-
-/// `p` with `.` and `..` resolved (without looking at the file system).
-pub fn normalize(p: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Whether a part of `rel` is a name Windows keeps for a device
-/// (`bmseeker::fs::device_name`: `CON`, `nul.wav`): opened there, in any
-/// folder, it is the device that is read or written, not a file.
-fn names_a_device(rel: &Path) -> bool {
-    rel.components()
-        .any(|c| bmseeker::fs::device_name(&c.as_os_str().to_string_lossy()))
-}
-
-/// `name` (a file a chart or skin refers to) under `dir`; `None` for an
-/// absolute path, a drive or network path, one that climbs out with `..`,
-/// or one with a device's name in it ([`names_a_device`]).
-pub fn inside(dir: &Path, name: &str) -> Option<PathBuf> {
-    use std::path::Component;
-    let name = name.replace('\\', "/");
-    let rel = Path::new(&name);
-    let ok = !name.starts_with('/')
-        && rel
-            .components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        && !names_a_device(rel);
-    ok.then(|| dir.join(rel))
-}
-
-/// `name` (a file a skin or a sound set names, from `base`) when it is
-/// below `root`: `..` is resolved without looking at the file system, and
-/// a path that ends outside `root` (an absolute one, a drive or network
-/// path, `..` past it) gives `None`, so that it is never opened or listed;
-/// so does one with a device's name below `root` ([`names_a_device`]).
-/// Unlike [`inside`], `..` that stays below `root` and a full path into it
-/// are taken: skins name `../parts/x.png`, and scripts get full paths.
-pub fn within(root: &Path, base: &Path, name: &str) -> Option<PathBuf> {
-    // (strict where `normalize` is not: `..` past the start is no path)
-    fn plain(p: &Path) -> Option<PathBuf> {
-        use std::path::Component;
-        let mut out = PathBuf::new();
-        for c in p.components() {
-            match c {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if !out.pop() {
-                        return None;
-                    }
-                }
-                c => out.push(c),
-            }
-        }
-        Some(out)
-    }
-    let p = plain(&base.join(name.replace('\\', "/")))?;
-    let below = p.strip_prefix(plain(root)?).ok()?;
-    (!names_a_device(below)).then_some(p)
+    vibebms_skin::fs::resolve_case_with(p, &is_file, &is_dir, &read_dir)
 }
 
 /// Find a file in `dir` whose stem matches `name`'s stem (case-insensitive),
@@ -1059,11 +951,6 @@ fn by_stem(dir: &Path) -> ByStem {
 
 fn lower(s: &std::ffi::OsStr) -> String {
     s.to_string_lossy().to_lowercase()
-}
-
-/// `p`'s extension in lower case ("" when it has none).
-pub fn ext_lower(p: &Path) -> String {
-    p.extension().map(lower).unwrap_or_default()
 }
 
 pub const AUDIO_EXTS: &[&str] = &["wav", "ogg", "mp3", "flac"];
@@ -1167,22 +1054,6 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    #[test]
-    fn chart_files_stay_in_the_song_folder() {
-        let dir = Path::new("/songs/a");
-        assert_eq!(inside(dir, "bga\\x.png"), Some(dir.join("bga/x.png")));
-        assert_eq!(inside(dir, "./x.wav"), Some(dir.join("x.wav")));
-        for bad in [
-            "../b/x.wav",
-            "/etc/passwd",
-            "\\\\host\\share\\a.png",
-            "a/../../x",
-        ] {
-            assert_eq!(inside(dir, bad), None, "{bad}");
-        }
-        assert_eq!(normalize(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
-    }
-
     /// A skin's file that came as bytes is written as any file is: its
     /// folder made, nothing into an archive, a failure said.
     #[test]
@@ -1199,7 +1070,8 @@ mod tests {
     }
 
     /// A name Windows keeps for a device is no file's, in a song's folder
-    /// or a skin's.
+    /// or a skin's; the skin crate's copy of BMSeeker's rule answers as it
+    /// does.
     #[test]
     fn device_names_are_no_files() {
         for device in [
@@ -1219,6 +1091,7 @@ mod tests {
             "CLOCK$",
         ] {
             assert!(bmseeker::fs::device_name(device), "{device}");
+            assert!(vibebms_skin::fs::device_name(device), "{device}");
         }
         for file in [
             "",
@@ -1236,6 +1109,7 @@ mod tests {
             "conin.wav",
         ] {
             assert!(!bmseeker::fs::device_name(file), "{file}");
+            assert!(!vibebms_skin::fs::device_name(file), "{file}");
         }
         let dir = Path::new("/songs/a");
         assert_eq!(inside(dir, "console.wav"), Some(dir.join("console.wav")));
@@ -1292,32 +1166,6 @@ mod tests {
         std::fs::write(&plain, b"").unwrap();
         assert_eq!(mode(&other), mode(&plain));
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn skin_files_stay_below_their_root() {
-        let (root, base) = (Path::new("/skins/t"), Path::new("/skins/t/play"));
-        let at = |name| within(root, base, name);
-        assert_eq!(at("img\\x.png"), Some(root.join("play/img/x.png")));
-        assert_eq!(at("../parts/./x.png"), Some(root.join("parts/x.png")));
-        assert_eq!(at("/skins/t/a.png"), Some(root.join("a.png")));
-        assert_eq!(at("../../t/a.png"), Some(root.join("a.png")));
-        for bad in [
-            "../../other/x.png",
-            "../../../config/config.toml",
-            "/etc/passwd",
-            "\\\\host\\share\\a.json",
-            "//host/share/a.json",
-            "../../../../../../../../skins/t/a.png",
-            "/skins/t2/a.png",
-        ] {
-            assert_eq!(at(bad), None, "{bad}");
-        }
-        // a root that is no full path: `..` cannot climb past its start
-        let rel = Path::new("skins/t");
-        assert_eq!(within(rel, rel, "x/../a.png"), Some(rel.join("a.png")));
-        assert_eq!(within(rel, rel, "../../../skins/t/a.png"), None);
-        assert_eq!(within(rel, rel, "/skins/t/a.png"), None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

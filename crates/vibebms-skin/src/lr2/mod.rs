@@ -26,8 +26,8 @@ use super::model::*;
 use super::options::*;
 use super::style::*;
 use super::types::*;
-use crate::gfx::Rect;
-use crate::platform::vfs;
+use crate::fs;
+use crate::geom::Rect;
 use commands::{LaneImage, Line};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -127,7 +127,7 @@ fn add_dst_signed(dst: &mut Dst, v: &[i64; 22], mirror: bool) {
     }
     if dst.keys.is_empty() {
         dst.acc = Acc::of(v[7] as i32);
-        dst.blend = crate::gfx::Blend::from_skin(v[12] as i32);
+        dst.blend = crate::geom::Blend::from_skin(v[12] as i32);
         dst.center = v[15].clamp(0, 9) as usize;
         dst.loop_ms = Dst::time(v[16]);
         dst.timer = v[17] as i32;
@@ -236,12 +236,12 @@ impl Loader<'_> {
             }
             None => &self.dir,
         };
-        let p = vfs::normalize(&base.join(&s));
-        if Path::new(&s).has_root() || !p.starts_with(vfs::normalize(&self.root)) {
+        let p = fs::normalize(&base.join(&s));
+        if Path::new(&s).has_root() || !p.starts_with(fs::normalize(&self.root)) {
             log::warn!("skin: {raw} is outside the skins folder");
             return PathBuf::new();
         }
-        self.glob(&vfs::resolve_case(&p), raw)
+        self.glob(&fs::resolve_case(&p), raw)
     }
 
     fn glob(&self, p: &Path, raw: &str) -> PathBuf {
@@ -255,7 +255,7 @@ impl Loader<'_> {
         let dir = p.parent().unwrap_or(Path::new(""));
         let (pre, post) = name.split_once('*').unwrap_or((&name, ""));
         let (pre, post) = (pre.to_lowercase(), post.to_lowercase());
-        let mut cands: Vec<PathBuf> = vfs::read_dir(dir)
+        let mut cands: Vec<PathBuf> = fs::read_dir(dir)
             .unwrap_or_default()
             .into_iter()
             .map(|e| e.path)
@@ -579,10 +579,10 @@ pub fn load_font(
             "#M" => font.margin = num(1) as f32,
             "#T" => {
                 // (as `Loader::path`: nothing outside the skins folder)
-                let Some(p) = vfs::within(skins_root, dir, f.get(2).copied().unwrap_or("")) else {
+                let Some(p) = fs::within(skins_root, dir, f.get(2).copied().unwrap_or("")) else {
                     continue;
                 };
-                let p = vfs::resolve_case(&p);
+                let p = fs::resolve_case(&p);
                 let size = image_size(&p);
                 if size.is_some() {
                     tex.insert(num(1), images.len());
@@ -713,12 +713,12 @@ fn theme_file(skin: &Path, skins_root: &Path, raw: &str) -> Option<PathBuf> {
         a.file_name()
             .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(theme))
     });
-    let below = |a: &Path| vfs::within(skins_root, a, tail);
+    let below = |a: &Path| fs::within(skins_root, a, tail);
     let base = named.or_else(|| {
         dirs.iter()
-            .find(|a| below(a).is_some_and(|p| p.parent().is_some_and(vfs::is_dir)))
+            .find(|a| below(a).is_some_and(|p| p.parent().is_some_and(fs::is_dir)))
     })?;
-    below(base).map(|p| vfs::resolve_case(&p))
+    below(base).map(|p| fs::resolve_case(&p))
 }
 
 /// Read only the header: (type, name).

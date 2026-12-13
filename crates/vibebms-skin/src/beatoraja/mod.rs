@@ -23,8 +23,8 @@ use super::script::{self, ScriptKind};
 use super::state::SkinState;
 use super::style::*;
 use super::types::*;
-use crate::gfx::Rect;
-use crate::platform::vfs;
+use crate::fs;
+use crate::geom::Rect;
 use files::{filepath_chosen, filepath_files, filepaths, FilePath};
 use json::{add_missing_commas, merge_double_braces, parse};
 use objects::Ctx;
@@ -240,7 +240,7 @@ fn header_of(
 ) -> Result<std::sync::Arc<Header>, String> {
     type Cache = HashMap<(PathBuf, (i64, i64)), std::sync::Arc<Header>>;
     static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
-    let key = (path.to_path_buf(), vfs::stamp(path));
+    let key = (path.to_path_buf(), fs::stamp(path));
     let cached = |c: &mut Option<Cache>| c.get_or_insert_default().get(&key).cloned();
     if let Some(h) = CACHE.lock().ok().as_deref_mut().and_then(cached) {
         return Ok(h);

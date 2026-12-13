@@ -39,7 +39,7 @@ pub(super) fn load_bmfont(path: &Path, home: &Home) -> Option<(BitmapFont, Vec<P
                     }
                     let file = kv.get("file").map_or("", String::as_str);
                     pages[id] = (home.file_from(dir, file))
-                        .map(|p| vfs::resolve_case(&p))
+                        .map(|p| fs::resolve_case(&p))
                         .unwrap_or_default();
                 }
             }
@@ -94,7 +94,7 @@ pub(super) fn filepath_files(home: &Home, path: &str) -> Vec<String> {
     let Some(pattern) = home.file(&pattern) else {
         return Vec::new();
     };
-    crate::skin::load::glob_paths(&vfs::resolve_case(&pattern))
+    crate::load::glob_paths(&fs::resolve_case(&pattern))
         .iter()
         .filter(|p| !p.to_string_lossy().contains('*'))
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -138,7 +138,7 @@ pub(super) fn skin_path(
     path: &str,
 ) -> Option<PathBuf> {
     let path = path.replace('\\', "/");
-    let on_disk = |name: &str| home.file(name).map(|p| vfs::resolve_case(&p));
+    let on_disk = |name: &str| home.file(name).map(|p| fs::resolve_case(&p));
     for f in fps {
         let Some(rest) = path.strip_prefix(f.path.as_str()) else {
             continue;
@@ -161,7 +161,7 @@ pub(super) fn skin_path(
     }
     .to_lowercase();
     let folder = on_disk(path[..star].rfind('/').map_or("", |i| &path[..i]))?;
-    let mut found: Vec<PathBuf> = vfs::read_dir(&folder)
+    let mut found: Vec<PathBuf> = fs::read_dir(&folder)
         .unwrap_or_default()
         .into_iter()
         .map(|e| e.path)
@@ -171,8 +171,8 @@ pub(super) fn skin_path(
         return home.file(&path);
     }
     found.sort();
-    let nanos = crate::platform::SystemTime::now()
-        .duration_since(crate::platform::UNIX_EPOCH)
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos()) as usize;
     Some(found.swap_remove(nanos % found.len()))
 }

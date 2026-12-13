@@ -5,16 +5,15 @@ use crate::gfx::text as screen;
 use crate::gfx::{Draw, Rect};
 use crate::skin::*;
 
-impl TextFx {
-    /// The distance-field style (beatoraja's shader uniforms).
-    pub fn sdf(&self) -> crate::gfx::SdfStyle {
-        crate::gfx::SdfStyle {
-            outline_color: self.outline_color,
-            shadow_color: self.shadow_color,
-            shadow_offset: [self.shadow_offset.0, self.shadow_offset.1],
-            outline_distance: (0.5 - self.outline_width / 2.0).max(0.1),
-            shadow_smoothing: self.shadow_smoothness / 2.0,
-        }
+/// The distance-field style of a text's outline and shadow (beatoraja's
+/// shader uniforms).
+pub fn sdf(fx: &TextFx) -> crate::gfx::SdfStyle {
+    crate::gfx::SdfStyle {
+        outline_color: fx.outline_color,
+        shadow_color: fx.shadow_color,
+        shadow_offset: [fx.shadow_offset.0, fx.shadow_offset.1],
+        outline_distance: (0.5 - fx.outline_width / 2.0).max(0.1),
+        shadow_smoothing: fx.shadow_smoothness / 2.0,
     }
 }
 
@@ -50,7 +49,7 @@ impl LoadedSkin {
             .is_some_and(|f| f.sdf)
         {
             // the shader draws the outline and shadow
-            d.b.set_sdf(Some(fx.sdf()));
+            d.b.set_sdf(Some(sdf(fx)));
             self.text_plain(d, s, style, fr, shown_ms, size);
             d.b.set_sdf(None);
             return;

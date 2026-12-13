@@ -30,9 +30,9 @@ impl Home {
     }
 
     /// The file the skin calls `name`, from the folder `dir`; `None` for
-    /// one outside `root`, which is then not looked at (`vfs::within`).
+    /// one outside `root`, which is then not looked at (`fs::within`).
     pub(super) fn file_from(&self, dir: &std::path::Path, name: &str) -> Option<PathBuf> {
-        crate::platform::vfs::within(&self.root, dir, name)
+        crate::fs::within(&self.root, dir, name)
     }
 
     /// [`Home::file_from`] the skin's own folder.
@@ -66,18 +66,21 @@ pub(super) fn no_panic<T>(
 
 /// Bytes of a file a skin is written in (its lines, a script, a font's
 /// glyph list) and of what a script reads.
-const TEXT_MAX: u64 = 16 << 20;
+pub const TEXT_MAX: u64 = 16 << 20;
 /// Bytes of an image or a sound a skin or a sound set names.
-pub(super) const MEDIA_MAX: u64 = 256 << 20;
+pub const MEDIA_MAX: u64 = 256 << 20;
+/// Bytes of a TrueType / OpenType font a skin names (a CJK font of every
+/// weight is some 30 MB).
+pub const FONT_MAX: u64 = 64 << 20;
 
 /// Read a file a skin is written in ([`TEXT_MAX`]).
-pub(crate) fn read_text(p: &std::path::Path) -> std::io::Result<Vec<u8>> {
-    crate::platform::vfs::read_capped(p, TEXT_MAX)
+pub fn read_text(p: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    crate::fs::read_capped(p, TEXT_MAX)
 }
 
 /// Read an image or a sound a skin names ([`MEDIA_MAX`]).
-pub(crate) fn read_media(p: &std::path::Path) -> std::io::Result<Vec<u8>> {
-    crate::platform::vfs::read_capped(p, MEDIA_MAX)
+pub fn read_media(p: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    crate::fs::read_capped(p, MEDIA_MAX)
 }
 
 /// Bytes a skin load reads through `#INCLUDE` / `include` in all: the
@@ -127,7 +130,7 @@ pub fn glob_paths(p: &std::path::Path) -> Vec<PathBuf> {
     };
     let (pre, post) = (pre.to_lowercase(), post.to_lowercase());
     let dir = p.parent().unwrap_or(std::path::Path::new(""));
-    let mut c: Vec<PathBuf> = crate::platform::vfs::read_dir(dir)
+    let mut c: Vec<PathBuf> = crate::fs::read_dir(dir)
         .unwrap_or_default()
         .into_iter()
         .map(|e| e.path)
@@ -146,7 +149,7 @@ pub fn glob_paths(p: &std::path::Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skin::image_size;
+    use crate::images::image_size;
 
     /// A file a skin names is read when it is a file of a size a skin's
     /// files have: no device (which has no end), nothing far larger.

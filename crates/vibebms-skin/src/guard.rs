@@ -13,7 +13,7 @@
 //! frames drawn, and the system may end it at any time) the marker is
 //! taken away, the notes kept: being ended there says nothing of a skin.
 
-use crate::platform::vfs;
+use crate::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -32,10 +32,10 @@ struct Guard {
 impl Guard {
     /// A guard writing `file`, and the skins a run before left in it.
     fn open(file: PathBuf) -> (Guard, Vec<PathBuf>) {
-        let left = vfs::read_to_string(&file)
+        let left = fs::read_to_string(&file)
             .map(|t| t.lines().map(PathBuf::from).collect())
             .unwrap_or_default();
-        let _ = vfs::remove_file(&file);
+        let _ = fs::remove_file(&file);
         let guard = Guard {
             file,
             loading: Vec::new(),
@@ -47,7 +47,7 @@ impl Guard {
 
     fn write(&self) {
         if self.loading.is_empty() || self.away {
-            let _ = vfs::remove_file(&self.file);
+            let _ = fs::remove_file(&self.file);
             return;
         }
         let lines: Vec<_> = self
@@ -55,7 +55,7 @@ impl Guard {
             .iter()
             .map(|(p, _)| p.to_string_lossy())
             .collect();
-        let _ = vfs::write(&self.file, lines.join("\n").as_bytes());
+        let _ = fs::write(&self.file, lines.join("\n").as_bytes());
     }
 
     fn loading(&mut self, skin: &Path) {
@@ -141,7 +141,7 @@ impl Drop for Note {
 
 /// `skin` is being loaded (none for a skin of the game's own).
 pub fn loading(skin: &Path) -> Option<Note> {
-    if skin.starts_with(vfs::BUILTIN) {
+    if skin.starts_with(fs::BUILTIN) {
         return None;
     }
     with(|g| g.loading(skin));

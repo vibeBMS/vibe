@@ -200,12 +200,12 @@ jobs:
       - run: clang --version
       # the runner may have only versioned llvm-ar-NN
       - run: echo "AR_wasm32_unknown_unknown=$(command -v llvm-ar || ls /usr/bin/llvm-ar-* | sort -V | tail -1)" >> "$GITHUB_ENV"
-      - run: cargo clippy -p vibebms -p vibebms-web -p vibebms-lua-web --lib --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p vibebms -p vibebms-skin -p vibebms-web -p vibebms-lua-web --lib --target wasm32-unknown-unknown -- -D warnings
       # the NDK and cargo-ndk the APK is built with
       - uses: ./.github/actions/android-setup
         with:
           tools: ndk
-      - run: cargo ndk -t arm64-v8a --platform 26 clippy -p vibebms -p vibebms-android -- -D warnings
+      - run: cargo ndk -t arm64-v8a --platform 26 clippy -p vibebms -p vibebms-skin -p vibebms-android -- -D warnings
 
   # each Linux executable with the in-app browser, then the same executable as
   # a Flatpak. One job per architecture, on the Ubuntu 22.04 runner:
