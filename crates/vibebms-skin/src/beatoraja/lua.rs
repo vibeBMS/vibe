@@ -13,7 +13,17 @@ pub fn eval(
     limits: script::Limits,
 ) -> Result<(Value, script::Script), String> {
     let src = read_text(path).map_err(|e| e.to_string())?;
-    let e = |e: mlua::Error| format!("{}: {e}", path.display());
+    let e = |e: mlua::Error| {
+        script::note_error(&e, "lua-error", Some(path), || {
+            // (a run to say what it is when skins are listed has less
+            // time; what else fails then fails in the load the same)
+            match limits.time == script::HEADER_TIME && script::out_of_time(&e) {
+                true => "the skin, run to say what it is".into(),
+                false => "the skin".into(),
+            }
+        });
+        format!("{}: {e}", path.display())
+    };
     let mut sc = script::Script::new(home, false, limits).map_err(e)?;
     let lua = sc.lua().clone();
     let g = lua.globals();

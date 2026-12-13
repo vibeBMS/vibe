@@ -155,7 +155,8 @@ without wasm-opt, plus the CJK fonts (see Reproducible builds).
   `platform/`, `app/` and `browser/`, the lines of code with a platform condition (a `cfg` naming a target or one of
   `build.rs`'s groups, such as `desktop`), and apart from them the lines naming a constant that stands for one
   (`platform::IS_WEB`, `ctx::IN_APP_BROWSER`): a count above the one the script lists fails (put the difference behind
-  `platform/`), and so does one below it, so the listed number is lowered. Skins' parsing, loading and scripting
+  `platform/`), and so does one below it, so the listed number is lowered. The skin crate's lines with a platform
+  condition are counted likewise, as one unit (`vibebms-skin`). Skins' parsing, loading and scripting
   (and the image and archive formats skins come in) are in their own crate, `crates/vibebms-skin`, below the app: the
   compiler, not only the script, keeps them from using the app. They read files through `vibebms_skin::fs`, which the
   app points at its own file system (`skin::install`, at start); the app's `skin/` draws them and re-exports the

@@ -603,6 +603,72 @@ return fns
             .is_some_and(|d| web_time::Instant::now() > d.0)
     }
 
+    /// `e` stopped a script past its time.
+    pub fn out_of_time(e: &mlua::Error) -> bool {
+        e.to_string().contains(TOO_LONG)
+    }
+
+    /// Say what a script's error is, for a check (`what` says whose):
+    /// out of time, out of memory, else `code`. A line of the skin file
+    /// `file` the error names is its line.
+    pub fn note_error(
+        e: &mlua::Error,
+        code: &'static str,
+        file: Option<&Path>,
+        what: impl FnOnce() -> String,
+    ) {
+        if !crate::findings::active() {
+            return;
+        }
+        fn out_of_memory(e: &mlua::Error) -> bool {
+            match e {
+                mlua::Error::MemoryError(_) => true,
+                mlua::Error::CallbackError { cause, .. }
+                | mlua::Error::WithContext { cause, .. } => out_of_memory(cause),
+                _ => false,
+            }
+        }
+        // (its traceback, through the game's calls as much as the skin's,
+        // is left out)
+        let full = e.to_string();
+        let text = full.split("\nstack traceback:").next().unwrap_or_default();
+        let code = if text.contains(TOO_LONG) {
+            "lua-time-limit"
+        } else if out_of_memory(e) || text.contains("not enough memory") {
+            "lua-memory-limit"
+        } else {
+            code
+        };
+        let file = file
+            .map(Path::to_path_buf)
+            .or_else(crate::findings::current_file);
+        let line = file.and_then(|f| chunk_line(text, &f));
+        crate::findings::report_in(code, None, line, || format!("{}: {text}", what()));
+    }
+
+    /// The line of `file` an error's text names first (`[string "<file>"]:12:`;
+    /// Lua shortens a long name to its start and `...`).
+    fn chunk_line(text: &str, file: &Path) -> Option<u32> {
+        let shown = file.display().to_string();
+        let mut rest = text;
+        while let Some(i) = rest.find("[string \"") {
+            let after = &rest[i + "[string \"".len()..];
+            let end = after.find("\"]:")?;
+            let name = &after[..end];
+            let same = match name.strip_suffix("...") {
+                Some(start) => !start.is_empty() && shown.starts_with(start),
+                None => shown == name,
+            };
+            let tail = &after[end + 3..];
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            if same && tail[digits..].starts_with(':') {
+                return tail[..digits].parse().ok();
+            }
+            rest = tail;
+        }
+        None
+    }
+
     /// The error that stops a script past its time, for what the library
     /// does in Rust (a call of it is one instruction to the hook).
     pub fn in_time(lua: &Lua) -> mlua::Result<()> {
@@ -981,6 +1047,20 @@ end
             )?;
             arm(&lua, limits.time);
             install_patterns(&lua)?;
+            // what a skin prints is for its author: to the log, not to the
+            // game's output (a report written there)
+            for name in ["print", "warn"] {
+                let f = lua.create_function(move |_, args: mlua::Variadic<mlua::Value>| {
+                    if log::log_enabled!(log::Level::Debug) {
+                        let said: Vec<String> = (args.iter())
+                            .map(|v| v.to_string().unwrap_or_else(|_| v.type_name().into()))
+                            .collect();
+                        log::debug!("skin script {name}: {}", said.join("\t"));
+                    }
+                    Ok(())
+                })?;
+                lua.globals().set(name, f)?;
+            }
             let expired_fn = lua.create_function(|lua, ()| Ok(expired(lua)))?;
             lua.load(GUARD)
                 .set_name("vibebms guard")
@@ -1403,6 +1483,7 @@ end
                     Ok(s) => self.script = Some(s),
                     Err(e) => {
                         log::warn!("skin script: {e}");
+                        note_error(&e, "lua-error", None, || "the scripts' Lua".into());
                         return None;
                     }
                 }
@@ -1431,6 +1512,7 @@ end
                 Ok(f) => f,
                 Err(e) => {
                     log::warn!("skin script `{s}`: {e}");
+                    note_error(&e, "lua-error", None, || format!("script `{s}`"));
                     return None;
                 }
             };
@@ -1641,6 +1723,7 @@ end
         fn warn(&self, k: usize, e: &mlua::Error) {
             if self.failed.borrow_mut().insert(k) {
                 log::warn!("skin script #{k}: {e}");
+                note_error(e, "lua-runtime-error", None, || format!("script #{k}"));
             }
         }
 
@@ -1658,6 +1741,11 @@ end
             });
             if self.stopped() {
                 log::warn!("skin scripts stopped: out of time {LATE_FRAMES} frames in a row");
+                crate::findings::report("lua-scripts-stopped", || {
+                    format!(
+                        "out of time {LATE_FRAMES} frames in a row: the skin's scripts are stopped"
+                    )
+                });
                 return;
             }
             let mut b = self.busy.get();
@@ -1665,11 +1753,13 @@ end
                 if b.spent > SLOW_FRAME.saturating_mul(b.frames.max(1)) {
                     // (stopped as those out of time are)
                     self.late_frames.set(LATE_FRAMES);
-                    log::warn!(
-                        "skin scripts stopped: {} ms a frame over {} frames",
-                        b.spent.as_millis() / b.frames.max(1) as u128,
-                        b.frames
-                    );
+                    let (ms, frames) = (b.spent.as_millis() / b.frames.max(1) as u128, b.frames);
+                    log::warn!("skin scripts stopped: {ms} ms a frame over {frames} frames");
+                    crate::findings::report("lua-scripts-stopped", || {
+                        format!(
+                            "{ms} ms a frame over {frames} frames: the skin's scripts are stopped"
+                        )
+                    });
                     return;
                 }
                 b = Busy::new();
@@ -1700,6 +1790,9 @@ end
                         ev.last_us = now_us;
                         if let Err(e) = self.call::<()>(&ev.action) {
                             log::debug!("skin custom event: {e}");
+                            note_error(&e, "lua-custom-event", None, || {
+                                "a custom event's action".into()
+                            });
                         }
                     }
                 }

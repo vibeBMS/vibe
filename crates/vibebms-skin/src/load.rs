@@ -57,6 +57,9 @@ pub(super) fn no_panic<T>(
         let said = (e.downcast_ref::<&str>().copied())
             .or_else(|| e.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("a panic");
+        crate::findings::report_in("reader-panic", Some(path), None, || {
+            format!("the skin reader failed ({said})")
+        });
         Err(format!(
             "{}: the skin reader failed ({said})",
             path.display()
@@ -89,6 +92,22 @@ pub fn read_media(p: &std::path::Path) -> std::io::Result<Vec<u8>> {
 const INCLUDE_BYTES: usize = 16 << 20;
 /// What an included file counts at least.
 const INCLUDE_MIN: usize = 4 << 10;
+
+/// Included file `p` (below `root` by its path) leads outside it through
+/// a link: said, and not read.
+pub(super) fn linked_out(p: &std::path::Path, root: &std::path::Path) -> bool {
+    let out = crate::fs::links_outside(p, root);
+    if out {
+        log::warn!("skin: {} leads outside the skins folder", p.display());
+        crate::findings::report("path-outside-skins", || {
+            format!(
+                "{} is a link to outside the skins folder: not read",
+                p.display()
+            )
+        });
+    }
+    out
+}
 
 /// What a skin load may still read through includes.
 pub(super) struct Includes {

@@ -5211,6 +5211,7 @@ dependencies = [
  "log",
  "mlua",
  "mlua-sys",
+ "serde",
  "serde_json",
  "vibebms-core",
  "vibebms-lua-web",

@@ -619,3 +619,29 @@ fn codes_past_i32_are_read_as_i32() {
         o[5].kind
     );
 }
+
+/// A song list's labels and trophies are drawn from images of their own:
+/// those are loaded with the skin as the bars' are.
+#[test]
+fn bar_labels_and_trophies_use_their_images() {
+    let dir = std::env::temp_dir().join(format!("vibebms-sel-marks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = "#INFORMATION,5,Sel,me\n#IMAGE,a.png\n#IMAGE,label.png\n#IMAGE,trophy.png\n\
+#SRC_BAR_BODY,0,0,0,0,100,20,1,1,0,0\n#DST_BAR_BODY_OFF,0,0,10,10,100,20,0,255,255,255,255\n\
+#SRC_BAR_LABEL,0,1,0,0,10,10,1,1,0,0\n#DST_BAR_LABEL,0,0,90,0,10,10,0,255,255,255,255\n\
+#SRC_BAR_TROPHY,2,2,0,0,10,10,1,1,0,0\n#DST_BAR_TROPHY,2,0,0,0,10,10,0,255,255,255,255\n";
+    std::fs::write(dir.join("select.lr2skin"), csv).unwrap();
+    let size = |_: &Path| Some((128, 64));
+    let s = load(
+        &dir.join("select.lr2skin"),
+        &dir,
+        &HashMap::new(),
+        &|_| None,
+        &size,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let sl = s.songlist.as_ref().unwrap();
+    assert!(sl.label[0].is_some() && sl.trophy[2].is_some());
+    assert_eq!(s.used_images(), [true, true, true]);
+}

@@ -11,11 +11,14 @@ pub(super) fn within_limits(
     includes: &Includes,
     images: &ImageFiles,
 ) -> Result<(), String> {
-    let what = match (includes.over, images.frames_left.get()) {
-        (true, _) => "includes",
-        (_, None) => "animation frames",
+    let (what, code) = match (includes.over, images.frames_left.get()) {
+        (true, _) => ("includes", "include-limit"),
+        (_, None) => ("animation frames", "frame-limit"),
         _ => return Ok(()),
     };
+    crate::findings::report_in(code, Some(path), None, || {
+        format!("too many {what}: the skin is not loaded")
+    });
     Err(format!("{}: too many {what}", path.display()))
 }
 
@@ -92,8 +95,30 @@ impl<'a> ImageFiles<'a> {
     }
 
     pub(super) fn size(&self, i: usize) -> Option<(u32, u32)> {
-        let p = self.paths.get(i)?.as_deref();
-        *self.sizes[i].get_or_init(|| p.and_then(self.measure))
+        let Some(p) = self.paths.get(i) else {
+            crate::findings::report("image-missing", || format!("image {i} is not declared"));
+            return None;
+        };
+        let p = p.as_deref();
+        *self.sizes[i].get_or_init(|| {
+            let size = p.and_then(self.measure);
+            // (an empty path is one outside the skins folder, said so)
+            if let Some(p) = p.filter(|p| size.is_none() && !p.as_os_str().is_empty()) {
+                match crate::findings::active() && crate::fs::is_there(p) {
+                    true => crate::findings::report("image-undecodable", || {
+                        format!(
+                            "{} is not read as an image (or is over {} MiB): not drawn",
+                            p.display(),
+                            MEDIA_MAX >> 20
+                        )
+                    }),
+                    false => crate::findings::report("image-missing", || {
+                        format!("{} is not there or cannot be read", p.display())
+                    }),
+                }
+            }
+            size
+        })
     }
 
     /// The paths, without the images found missing.

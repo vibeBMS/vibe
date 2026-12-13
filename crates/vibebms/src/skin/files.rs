@@ -48,6 +48,15 @@ impl Files for VfsFiles {
 /// reads a skin; again does nothing).
 pub fn install() {
     vibebms_skin::fs::install(&VfsFiles);
+    // (the game's tests build it so)
+    if vibebms_skin::TESTKIT && !cfg!(test) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            log::warn!(
+                "built with vibebms-skin's testkit: Lua skins have the tests' short time limits"
+            );
+        });
+    }
 }
 
 #[cfg(test)]
