@@ -3,6 +3,13 @@
 use crate::formats::fits;
 use image::DynamicImage;
 
+/// The decoded pixels (bytes) a set of images loaded together, a skin's,
+/// takes at most, as [`crate::formats::MAX_PIXELS`] is for one of them:
+/// the images past it are left out. A skin of many sheets at 2048×2048 or
+/// 4096×4096 takes tens to hundreds of megabytes; this is 32 of the larger
+/// (a quarter of it where memory is short).
+pub const MAX_SET_BYTES: usize = if super::SMALL { 512 << 20 } else { 2 << 30 };
+
 /// An image file's pixels (`w`×`h` RGBA; an animation's first frame) and,
 /// if it is animated, its frames.
 pub struct Picture {

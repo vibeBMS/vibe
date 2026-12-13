@@ -111,6 +111,10 @@ impl RandomMix {
 /// The title RANDOM MIX gives the course it makes (replacing the last).
 pub const RANDOM_MIX: &str = "RANDOM MIX";
 
+/// The courses an import from LR2 fills the list to at most: an LR2
+/// install has tens to a few hundred.
+const MAX_IMPORTED: usize = 10_000;
+
 #[derive(Default)]
 pub struct CourseStore {
     file: PathBuf,
@@ -201,17 +205,24 @@ impl CourseStore {
     }
 
     /// Add LR2's courses (`lr2db::courses`, newest first) that are not
-    /// here yet (by identity): how many were added.
+    /// here yet (by identity; one listed twice once), up to
+    /// [`MAX_IMPORTED`] in the list: how many were added.
     pub fn import(
         &mut self,
         courses: Vec<crate::library::lr2db::Lr2Course>,
         songs: &[Song],
     ) -> usize {
-        let have: Vec<String> = self.list.iter().map(|c| c.def().id()).collect();
+        let mut have: std::collections::HashSet<String> =
+            self.list.iter().map(|c| c.def().id()).collect();
         let charts = Charts::new(songs);
+        let mut id = self.next_id();
         let mut added = 0;
         for c in courses.into_iter().rev() {
-            if have.contains(&c.def.id()) {
+            if self.list.len() >= MAX_IMPORTED {
+                log::warn!("LR2 courses: no more than {MAX_IMPORTED} are imported");
+                break;
+            }
+            if !have.insert(c.def.id()) {
                 continue;
             }
             let stages = c
@@ -226,7 +237,6 @@ impl CourseStore {
                     },
                 })
                 .collect();
-            let id = self.next_id();
             self.list.push(Course {
                 id,
                 title: c.title,
@@ -235,6 +245,7 @@ impl CourseStore {
                 stages,
                 ir: c.ir,
             });
+            id += 1;
             added += 1;
         }
         if added > 0 {
@@ -469,6 +480,30 @@ mod tests {
         assert!(c.stages[1].sha256.is_empty());
         st.remove(c.id);
         assert!(st.of_kind(CourseKind::Expert).is_empty());
+        let _ = std::fs::remove_file(&st.file);
+    }
+
+    /// An import adds a course listed twice once, gives ids one after
+    /// another, and fills the list to `MAX_IMPORTED` at most.
+    #[test]
+    fn an_import_adds_each_course_once_up_to_a_limit() {
+        let mut st = store("courses-import");
+        st.list.clear();
+        let lr2 = |i: usize| crate::library::lr2db::Lr2Course {
+            title: format!("C{i}"),
+            def: CourseDef {
+                kind: CourseKind::Expert,
+                joins: Vec::new(),
+                stages: vec![format!("{i:032x}")],
+            },
+            ir: false,
+        };
+        assert_eq!(st.import(vec![lr2(1), lr2(2), lr2(1)], &[]), 2);
+        let ids: Vec<u64> = st.list.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [1, 2]);
+        let many: Vec<_> = (0..MAX_IMPORTED + 10).map(lr2).collect();
+        assert_eq!(st.import(many, &[]), MAX_IMPORTED - 2);
+        assert_eq!(st.list.len(), MAX_IMPORTED);
         let _ = std::fs::remove_file(&st.file);
     }
 

@@ -3,20 +3,32 @@
 //! when the frame changes (so an animation costs the GPU one image).
 //!
 //! Frames are held within a budget: each animation at most `PER_ANIM`
-//! bytes and all animations together at most `ALL_ANIMS`. An animation
-//! larger than its share keeps every second frame (each shown as long as
-//! the two were), then every fourth and so on, so it plays at its own speed
-//! with fewer frames; one that cannot keep two frames is a still image.
+//! bytes and `MAX_FRAMES` frames, and all animations together at most
+//! `ALL_ANIMS` bytes, a frame counting its pixels and what it takes besides
+//! (`FRAME_OVERHEAD`). An animation larger than its share keeps every
+//! second frame (each shown as long as the two were), then every fourth and
+//! so on, so it plays at its own speed with fewer frames; one that cannot
+//! keep two frames is a still image.
 
-use super::{Gfx, TexId};
+use super::{Gfx, TexId, SMALL};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const SMALL: bool = cfg!(small_device);
 const MB: usize = 1 << 20;
 /// The frames one animation keeps (bytes of RGBA).
 const PER_ANIM: usize = if SMALL { 32 * MB } else { 128 * MB };
 /// The frames all animations keep together.
 const ALL_ANIMS: usize = if SMALL { 96 * MB } else { 512 * MB };
+
+/// The frames one animation keeps at most: 9 minutes at 30 a second.
+const MAX_FRAMES: usize = 1 << 14;
+/// What a kept frame takes besides its pixels (bytes): its buffer and time,
+/// and the allocator's own share of the buffer, as near as it can be said.
+const FRAME_OVERHEAD: usize = 64;
+
+/// What one `w`×`h` frame counts against the budget.
+fn frame_cost(w: u32, h: u32) -> usize {
+    w as usize * h as usize * 4 + FRAME_OVERHEAD
+}
 
 /// An animation is read as far as this many times the frames it may keep
 /// (each frame read is composed on the whole canvas, kept or not): what
@@ -80,7 +92,7 @@ impl Animation {
 
     /// The animation of `frames` (pixels, ms each) taking `bytes`.
     fn new(w: u32, h: u32, frames: Vec<(Vec<u8>, u32)>, plays: Option<u32>) -> Animation {
-        let bytes = frames.iter().map(|(f, _)| f.len()).sum();
+        let bytes = frames.len() * frame_cost(w, h);
         HELD.fetch_add(bytes, Ordering::Relaxed);
         let mut end = 0u32;
         let (frames, ends) = frames
@@ -154,11 +166,11 @@ fn decode_within(bytes: &[u8], key: &dyn Fn(&mut [u8]), budget: usize) -> Option
     if !crate::formats::fits(w, h) {
         return None;
     }
-    let frame_bytes = (w as usize * h as usize * 4).max(1);
+    let frame_bytes = frame_cost(w, h);
     if frame_bytes * 2 > budget {
         return None;
     }
-    let max_frames = budget / frame_bytes;
+    let max_frames = (budget / frame_bytes).min(MAX_FRAMES);
     // (pixels, ms) of the frames kept: every `stride`-th, each lasting
     // until the next kept one
     let mut kept: Vec<(Vec<u8>, u32)> = Vec::new();
@@ -447,7 +459,7 @@ pub(crate) mod tests {
         let cols = [RED, GREEN, BLUE, RED, GREEN, BLUE, RED];
         let frames: Vec<_> = cols.iter().map(|c| (*c, 100)).collect();
         let b = gif(8, 8, &frames);
-        let one = 8 * 8 * 4;
+        let one = frame_cost(8, 8);
         // room for 3 frames: every second one is kept, then every fourth
         let a = decode_within(&b, &|_| {}, one * 3).unwrap();
         assert_eq!(colours(&a), [RED, GREEN]);
@@ -469,7 +481,22 @@ pub(crate) mod tests {
         let frames = vec![(RED, 100); READ * 2 + 40];
         let b = gif(1, 1, &frames);
         // room for 2 frames: the first 128 are read, every 64th kept
-        let a = decode_within(&b, &|_| {}, 4 * 2).unwrap();
+        let a = decode_within(&b, &|_| {}, frame_cost(1, 1) * 2).unwrap();
         assert_eq!((a.len(), a.loop_ms()), (2, 100 * 128));
+    }
+
+    /// A frame counts what it takes besides its pixels, and an animation
+    /// keeps no more than `MAX_FRAMES` however small they are.
+    #[test]
+    fn small_frames_count_what_they_take() {
+        let b = gif(1, 1, &vec![(RED, 100); 200]);
+        // the pixels of 100 frames: fewer kept, all counted
+        let a = decode_within(&b, &|_| {}, 4 * 100).unwrap();
+        let each = std::mem::size_of::<Vec<u8>>() + std::mem::size_of::<u32>() + 4;
+        assert!(a.bytes <= 4 * 100 && a.bytes >= a.len() * each);
+        assert_eq!(a.loop_ms(), 100 * 200);
+        let b = gif(1, 1, &vec![(RED, 10); MAX_FRAMES + 2]);
+        let a = decode_within(&b, &|_| {}, usize::MAX / 2).unwrap();
+        assert_eq!(a.len(), MAX_FRAMES / 2 + 1);
     }
 }

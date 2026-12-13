@@ -724,7 +724,11 @@ pub fn read(p: &Path) -> io::Result<Vec<u8>> {
             if e.kind() != io::ErrorKind::NotFound {
                 return Err(e);
             }
-            crate::formats::dxa::read(p, &|q| imp::read(q).ok()).ok_or(e)
+            let read_file = |q: &Path, max: u64| {
+                let fits = imp::is_file(q) && imp::stamp(q).1 as u64 <= max;
+                fits.then(|| imp::read(q).ok()).flatten()
+            };
+            crate::formats::dxa::read(p, &imp::is_dir, &read_file).ok_or(e)
         }),
     }
 }
@@ -1136,6 +1140,32 @@ impl Prefetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder packed as `folder.dxa` is read from where the folder is
+    /// not; an archive beside a folder that is there is not looked at, nor
+    /// one larger than an archive may be.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_dxa_stands_for_a_folder_that_is_not_there() {
+        use crate::formats::dxa;
+        let d = std::env::temp_dir().join(format!("vibebms-vfs-dxa-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("skin")).unwrap();
+        let arc = dxa::tests::archive();
+        std::fs::write(d.join("skin/parts.dxa"), &arc).unwrap();
+        assert_eq!(read(&d.join("skin/parts/A.TXT")).unwrap(), b"hello");
+        assert_eq!(read(&d.join("skin/parts/sub/b.txt")).unwrap(), b"abababab");
+        // `skin` is there: `skin.dxa` does not stand for it
+        std::fs::write(d.join("skin.dxa"), &arc).unwrap();
+        let e = read(&d.join("skin/a.txt")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        // too large to be read
+        let big = std::fs::File::create(d.join("skin/big.dxa")).unwrap();
+        std::io::Write::write_all(&mut &big, &arc).unwrap();
+        big.set_len(dxa::MAX_ARCHIVE + 1).unwrap();
+        assert!(read(&d.join("skin/big/A.TXT")).is_err());
+        dxa::clear_cache();
+        std::fs::remove_dir_all(&d).ok();
+    }
 
     #[test]
     fn chart_files_stay_in_the_song_folder() {

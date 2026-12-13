@@ -25,6 +25,10 @@ impl Tex {
     }
 }
 
+/// What a skin's decoded images take together at most: those past it are
+/// not drawn, as an image too large is not.
+const MAX_SKIN_BYTES: usize = crate::gfx::MAX_SET_BYTES;
+
 /// A skin with its textures uploaded.
 pub struct LoadedSkin {
     pub skin: Skin,
@@ -43,6 +47,9 @@ pub struct LoadedSkin {
     decoding: Vec<(ImageJobs, Vec<Vec<usize>>)>,
     /// The skin's own images are in: it is drawn.
     ready: bool,
+    /// What the images to come may take of `budget` ([`MAX_SKIN_BYTES`]).
+    room: usize,
+    budget: usize,
     /// Images that are videos (looping from when the skin loaded).
     videos: Vec<(usize, crate::gfx::video::Video)>,
     /// Animated images (GIF, WebP, APNG), from when the skin loaded; their
@@ -61,6 +68,8 @@ impl LoadedSkin {
             missing: Default::default(),
             decoding: Vec::new(),
             ready: false,
+            room: MAX_SKIN_BYTES,
+            budget: MAX_SKIN_BYTES,
             videos: Vec::new(),
             anims: Vec::new(),
             loaded_at: crate::platform::Instant::now(),
@@ -107,6 +116,7 @@ impl LoadedSkin {
             users[f].push(i);
         }
         self.tex = vec![None; skin.images.len()];
+        self.room = self.budget;
         self.lazy = lazy;
         self.wanted.get_mut().clear();
         self.decoding = vec![(ImageJobs::start(files, skin.trans_color), users)];
@@ -120,7 +130,23 @@ impl LoadedSkin {
 
     fn take_decoded(&mut self, gfx: &mut Gfx, wait: bool) {
         for (jobs, users) in &mut self.decoding {
-            for (f, t) in jobs.poll(wait, |pic| ImageTex::new(gfx, pic)) {
+            let (room, budget) = (&mut self.room, self.budget);
+            let upload = |pic: crate::gfx::Picture| {
+                // (past the budget: left out, as an image too large is)
+                let Some(left) = room.checked_sub(pic.px.len()) else {
+                    log::warn!(
+                        "skin: a {}x{} image left out: more than {} MiB of images",
+                        pic.w,
+                        pic.h,
+                        budget >> 20
+                    );
+                    return None;
+                };
+                *room = left;
+                Some(ImageTex::new(gfx, pic))
+            };
+            for (f, t) in jobs.poll(wait, upload) {
+                let t = t.flatten();
                 for &i in &users[f] {
                     self.tex[i] = t.as_ref().and_then(|t| Tex::of(gfx, t.tex));
                 }
@@ -298,5 +324,53 @@ impl LoadedSkin {
             .as_ref()
             .map(|rt| rt.take_events())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A skin's images take no more than its budget together: those past
+    /// it are not drawn, as an image too large is not; freed and loaded
+    /// again, the skin has its budget again.
+    #[test]
+    fn a_skins_images_are_within_its_budget() {
+        let dir = std::env::temp_dir().join(format!("vibebms-skin-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut text = String::from("#INFORMATION,5,S,me\n");
+        for i in 0..3 {
+            image::RgbImage::new(16, 16)
+                .save(dir.join(format!("{i}.png")))
+                .unwrap();
+            text += &format!(
+                "#IMAGE,{i}.png\n#SRC_IMAGE,0,{i},0,0,16,16,1,1,0,0\n\
+                 #DST_IMAGE,0,0,0,0,16,16,0,255,255,255,255\n"
+            );
+        }
+        let p = dir.join("s.lr2skin");
+        std::fs::write(&p, text).unwrap();
+        let skin = crate::skin::load_file(
+            &p,
+            &dir,
+            &Default::default(),
+            &|_| None,
+            None,
+            &crate::skin::image_size,
+        )
+        .unwrap();
+        let mut gfx = Gfx::without_gpu();
+        let mut sk = LoadedSkin::load(skin, &mut gfx);
+        sk.wait(&mut gfx);
+        let drawn = |sk: &LoadedSkin| sk.tex.iter().filter(|t| t.is_some()).count();
+        assert_eq!(drawn(&sk), 3);
+        // room for two of the three
+        sk.budget = 2 * 16 * 16 * 4 + 100;
+        sk.free(&mut gfx);
+        sk.load_pending(&mut gfx);
+        sk.wait(&mut gfx);
+        assert_eq!(drawn(&sk), 2);
+        assert_eq!(sk.room, 100);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

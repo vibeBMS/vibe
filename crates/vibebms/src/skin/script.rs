@@ -574,6 +574,15 @@ return fns
     /// Frames in a row a skin's scripts may run out of time before they
     /// are stopped for good.
     const LATE_FRAMES: u32 = 3;
+    /// Time a skin's scripts may take per frame on average, over
+    /// `BUSY_WINDOW` or more, before they are stopped for good: scripts
+    /// that take most of each frame, each under `FRAME_TIME`, would hold
+    /// the game at a few frames a second as surely as those out of time.
+    const SLOW_FRAME: Duration = Duration::from_millis(100);
+    #[cfg(not(test))]
+    const BUSY_WINDOW: Duration = Duration::from_secs(10);
+    #[cfg(test)]
+    const BUSY_WINDOW: Duration = Duration::from_secs(1);
     /// Lua instructions between two looks at the clock (one instruction
     /// on a long string can take tens of milliseconds).
     const HOOK_EVERY: u32 = 100;
@@ -1483,6 +1492,7 @@ end
                 failed: RefCell::new(HashSet::new()),
                 late: Cell::new(false),
                 late_frames: Cell::new(0),
+                busy: Cell::new(Busy::new()),
             }))
         }
     }
@@ -1507,6 +1517,26 @@ end
         /// Frames in a row one did; at `LATE_FRAMES` the scripts are
         /// stopped (a skin would hold the game at a frame a second).
         late_frames: Cell<u32>,
+        /// The time scripts took since a moment, and the frames since:
+        /// past `SLOW_FRAME` a frame over `BUSY_WINDOW` they are stopped.
+        busy: Cell<Busy>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Busy {
+        since: web_time::Instant,
+        frames: u32,
+        spent: Duration,
+    }
+
+    impl Busy {
+        fn new() -> Busy {
+            Busy {
+                since: web_time::Instant::now(),
+                frames: 0,
+                spent: Duration::ZERO,
+            }
+        }
     }
 
     impl std::fmt::Debug for Runtime {
@@ -1557,10 +1587,14 @@ end
         /// Call a script; an error that came of the frame's time running
         /// out is counted against the skin (`update`).
         fn call<R: mlua::FromLuaMulti>(&self, f: &Function) -> mlua::Result<R> {
+            let t0 = web_time::Instant::now();
             let r = f.call::<R>(());
             if r.is_err() && expired(&self.lua) {
                 self.late.set(true);
             }
+            let mut b = self.busy.get();
+            b.spent = b.spent.saturating_add(t0.elapsed());
+            self.busy.set(b);
             r
         }
 
@@ -1627,6 +1661,22 @@ end
                 log::warn!("skin scripts stopped: out of time {LATE_FRAMES} frames in a row");
                 return;
             }
+            let mut b = self.busy.get();
+            if b.since.elapsed() >= BUSY_WINDOW {
+                if b.spent > SLOW_FRAME.saturating_mul(b.frames.max(1)) {
+                    // (stopped as those out of time are)
+                    self.late_frames.set(LATE_FRAMES);
+                    log::warn!(
+                        "skin scripts stopped: {} ms a frame over {} frames",
+                        b.spent.as_millis() / b.frames.max(1) as u128,
+                        b.frames
+                    );
+                    return;
+                }
+                b = Busy::new();
+            }
+            b.frames += 1;
+            self.busy.set(b);
             arm(&self.lua, FRAME_TIME);
             let now_us = now.saturating_mul(1000);
             self.frame.now_us.set(now_us);
@@ -1956,6 +2006,47 @@ end
                 assert_eq!(ov.number(spin), None);
             }
             assert_eq!(rt.lua.globals().get::<u32>("runs").unwrap(), LATE_FRAMES);
+        }
+
+        /// Scripts that take most of every frame, if never all of its
+        /// time, are stopped once they have done so a while; quick ones
+        /// run on.
+        #[test]
+        fn scripts_slow_frame_after_frame_are_stopped() {
+            let run = |ms: u64| {
+                let dir = Path::new("/nonexistent/theme/skin");
+                let s = script(dir);
+                let spin = s
+                    .lua()
+                    .create_function(move |_, ()| {
+                        let t = std::time::Instant::now();
+                        while t.elapsed() < Duration::from_millis(ms) {}
+                        Ok(())
+                    })
+                    .unwrap();
+                s.lua().globals().set("spin", spin).unwrap();
+                let mut b = Builder::new(Some(s), &home(dir));
+                let id = b.register(&code("(function() spin() return 1 end)()"), ScriptKind::Int);
+                let rt = b.finish().unwrap();
+                let offsets = HashMap::new();
+                let ov = Overlay {
+                    st: &St,
+                    rt: Some(&rt),
+                    offsets: &offsets,
+                };
+                let t = std::time::Instant::now();
+                let mut frame = 0;
+                while t.elapsed() < BUSY_WINDOW * 3 / 2 && !rt.stopped() {
+                    rt.update(&St, frame * 16);
+                    ov.number(id.unwrap());
+                    // the rest of the frame
+                    std::thread::sleep(Duration::from_millis(10));
+                    frame += 1;
+                }
+                rt.stopped()
+            };
+            assert!(!run(1));
+            assert!(run(SLOW_FRAME.as_millis() as u64 * 3 / 2));
         }
 
         /// What scripts leave on the Rust side (outside Lua's memory

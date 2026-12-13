@@ -9,6 +9,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// fonts and sounds of a skin are far below it.
 const MAX_FILE: usize = 256 << 20;
 
+/// The largest archive that is read (bytes): twice the largest file read
+/// out of one; a skin's archives are far below it.
+pub const MAX_ARCHIVE: u64 = 512 << 20;
+
 /// The paths of an archive's entries, together, are no longer than this
 /// many times the archive (an entry is 44 bytes and its name twice).
 const PATHS_PER_BYTE: usize = 4;
@@ -36,6 +40,9 @@ fn u32_at(b: &[u8], o: usize) -> Option<usize> {
 
 impl Archive {
     fn parse(mut data: Vec<u8>) -> Option<Archive> {
+        if data.len() as u64 > MAX_ARCHIVE {
+            return None;
+        }
         for (i, b) in data.iter_mut().enumerate() {
             *b ^= KEY[i % 12];
         }
@@ -184,17 +191,31 @@ fn cache() -> &'static Cache {
 }
 
 /// Read `p` from an archive standing in for one of its folders
-/// (`a/b.dxa` for `a/b/c.png`).
-pub fn read(p: &Path, read_file: &dyn Fn(&Path) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+/// (`a/b.dxa` for `a/b/c.png`). Only a folder that is not there is looked
+/// for as an archive, in the folder above it: the walk up from `p` stops
+/// at the first folder that `is_dir`, so the archives looked at are all
+/// inside `p`'s nearest existing folder (and so inside a skin's root).
+/// `read_file` reads a file of at most the bytes given, else none.
+pub fn read(
+    p: &Path,
+    is_dir: &dyn Fn(&Path) -> bool,
+    read_file: &dyn Fn(&Path, u64) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     for dir in p.ancestors().skip(1) {
         let Some(name) = dir.file_name() else {
             continue;
         };
+        if is_dir(dir) {
+            break;
+        }
         let arc_path = dir.with_file_name(format!("{}.dxa", name.to_string_lossy()));
         let arc = {
             let mut c = cache().lock().ok()?;
             c.entry(arc_path.clone())
-                .or_insert_with(|| read_file(&arc_path).and_then(Archive::parse).map(Arc::new))
+                .or_insert_with(|| {
+                    let data = read_file(&arc_path, MAX_ARCHIVE)?;
+                    Archive::parse(data).map(Arc::new)
+                })
                 .clone()
         };
         if let Some(a) = arc {
@@ -217,12 +238,12 @@ pub fn clear_cache() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Build a v3 archive: one stored file in the root and one compressed
     /// file in a sub folder.
-    fn archive() -> Vec<u8> {
+    pub(crate) fn archive() -> Vec<u8> {
         let mut names = Vec::new();
         let mut name = |s: &str| {
             let off = names.len();
@@ -378,13 +399,11 @@ mod tests {
     #[test]
     fn reads_archive_as_folder() {
         let bytes = archive();
-        let rf = |p: &Path| (p == Path::new("/x/pack.dxa")).then(|| bytes.clone());
-        assert_eq!(read(Path::new("/x/pack/A.TXT"), &rf).unwrap(), b"hello");
-        assert_eq!(
-            read(Path::new("/x/pack/sub/b.txt"), &rf).unwrap(),
-            b"abababab"
-        );
-        assert!(read(Path::new("/x/pack/none.txt"), &rf).is_none());
+        let rf = |p: &Path, _| (p == Path::new("/x/pack.dxa")).then(|| bytes.clone());
+        let read = |p: &str| read(Path::new(p), &|d| d == Path::new("/x"), &rf);
+        assert_eq!(read("/x/pack/A.TXT").unwrap(), b"hello");
+        assert_eq!(read("/x/pack/sub/b.txt").unwrap(), b"abababab");
+        assert!(read("/x/pack/none.txt").is_none());
         clear_cache();
     }
 }
