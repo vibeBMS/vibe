@@ -233,6 +233,13 @@ fn holds_a_skin(dir: &Path) -> bool {
         })
 }
 
+/// The skins folder of a skin file named on its own, as `check` finds
+/// it: `game`'s (the game's skins folder) when the file is in it, else
+/// [`super::skins_root_of`] (`vibebms skin render` finds it so too).
+pub fn file_skins_root(file: &Path, game: Option<&Path>) -> PathBuf {
+    (game.and_then(|r| below(file, r))).unwrap_or_else(|| super::skins_root_of(file))
+}
+
 /// `root` as `file` names its folders, when `file` is below it once
 /// links are followed (`./skins/x` below `/home/me/vibe/skins`).
 pub(super) fn below(file: &Path, root: &Path) -> Option<PathBuf> {

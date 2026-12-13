@@ -500,8 +500,24 @@ pub fn clock_number(id: i32) -> Option<i64> {
 /// The local date and time, read once for a frame's clock numbers.
 pub struct Clock([i64; 6]);
 
+thread_local! {
+    /// The date and time the clock numbers show instead of the local
+    /// ones, on this thread (`vibebms skin render`: the same picture at any
+    /// hour); `None` in the game.
+    static FIXED_CLOCK: std::cell::Cell<Option<[i64; 6]>> = const { std::cell::Cell::new(None) };
+}
+
 impl Clock {
+    /// The clock numbers show `t` (year, month, day, hour, minute,
+    /// second) on this thread from here on (`None`: the local time).
+    pub fn fix(t: Option<[i64; 6]>) {
+        FIXED_CLOCK.set(t);
+    }
+
     pub fn now() -> Clock {
+        if let Some(t) = FIXED_CLOCK.get() {
+            return Clock(t);
+        }
         use chrono::{Datelike, Timelike};
         let t = chrono::Local::now();
         Clock([

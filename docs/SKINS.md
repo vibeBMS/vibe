@@ -8,7 +8,7 @@ Contents: [Built-in skins](#built-in-skins) · [Touch perspective](#touch-perspe
 [beatoraja skins](#beatoraja-skins) · [Battle skins](#battle-skins) ·
 [Key config and skin select screens](#key-config-and-skin-select-screens) · [Player totals](#player-totals) ·
 [Skin catalog](#skin-catalog) · [Sound sets](#sound-sets) · [vibeBMS extensions](#vibebms-extensions) ·
-[Checking a skin](#checking-a-skin)
+[Checking a skin](#checking-a-skin) · [Previewing a skin](#previewing-a-skin)
 
 ## Built-in skins
 
@@ -403,3 +403,35 @@ skin says; infos, what is good to know.
 | `blend-unknown` | info | a blend mode with no meaning, drawn as alpha |
 | `sweep-capped` | info | more option sets than a check loads (`--max-loads`): each choice, or the first ones, loaded |
 | `check-time-limit` | info | the file's loads took the time a check gives it (`--time-limit`): the option sets left are not loaded |
+
+## Previewing a skin
+
+`vibebms skin render` draws a skin's screen as the game draws it, at a time of the screen's clock, into a PNG
+picture. It needs no GPU and no window, so it runs on a headless machine (a CI job, say) too:
+
+```
+vibebms skin render <skin file> [--screen select|play|result] [--time <ms>] [--size <W>x<H>]
+                    [--option <name>=<choice>]... [--skins-root <dir>] [-o <file.png>] [--] <skin file>
+```
+
+- **Screens**: song select, result, and play of 5, 7, 10 and 14 keys (`.lr2skin`, `.csv`, `.json` or `.luaskin`;
+  a built-in skin is named `<builtin>/skins/default/...`). The screen is the one the skin's type is for;
+  `--screen` only checks that it is. Play skins of 4, 6, 8 and 9 keys, battle, decide, course result, key config
+  and skin select skins cannot be previewed yet.
+- **What is shown**: the game's own screen with the skin chosen for it, in a made-up world that is the same
+  everywhere: default settings, English, the game's own font, the clock at 12:00 on a fixed day, and three made-up
+  songs (records of two of them). A play is an autoplay of a made-up chart (notes, long notes, mines, a BPM change
+  and a stop) with no sounds or BGA; a result is that of a made-up player's play of it, with some of every judge.
+  Nothing of the game's own settings, library or records is read or changed.
+- `--time` is the time on the screen's clock in milliseconds (5000 unless given): from the screen's start, a play's
+  from the start of its lead-in. `--size` is the picture's size (the skin's own unless given; the skin is drawn
+  letterboxed in it, as in a window of that size). `--option` chooses a custom option's choice; one the skin does
+  not have is said, and its default drawn. The skins folder is found as `vibebms skin check` finds it
+  (`--skins-root` to name it). The picture is `-o`, else `<skin file's name>-<screen>.png` in the current folder.
+- **Pixels**: the frame is drawn on the CPU the way the GPU draws it (the same blend modes, texture filtering and
+  glyph outlines and shadows), so a picture can differ from a screenshot of the game by a step of colour here and
+  there. Videos are drawn where ffmpeg is installed (else nothing, and a warning says so).
+
+**Exit status**: 0 when the picture was written; 1 when the skin could not be drawn (it does not load, its screen
+did not take it, or the picture could not be written); 2 for a wrong command line, a skin file that is not there,
+or a skin whose screen cannot be previewed yet.
