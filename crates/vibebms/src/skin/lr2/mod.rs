@@ -129,7 +129,7 @@ fn add_dst_signed(dst: &mut Dst, v: &[i64; 22], mirror: bool) {
         dst.acc = Acc::of(v[7] as i32);
         dst.blend = crate::gfx::Blend::from_skin(v[12] as i32);
         dst.center = v[15].clamp(0, 9) as usize;
-        dst.loop_ms = v[16];
+        dst.loop_ms = Dst::time(v[16]);
         dst.timer = v[17] as i32;
         dst.ops = [v[18], v[19], v[20]]
             .iter()

@@ -14,7 +14,7 @@ impl Src {
             return Some(self.frames[0]);
         }
         let t = if self.timer > 0 {
-            now - st.timer(self.timer)?
+            now.saturating_sub(st.timer(self.timer)?)
         } else {
             now
         };
@@ -44,7 +44,17 @@ const CENTER_X: [f32; 10] = [0.5, 0.0, 0.5, 1.0, 0.0, 0.5, 1.0, 0.0, 0.5, 1.0];
 const CENTER_Y: [f32; 10] = [0.5, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0];
 
 impl Dst {
-    pub fn add_key(&mut self, k: Key) {
+    /// The furthest from 0 a key's time or a loop's start is (ms, about
+    /// 35 years): a skin's time further out is read as this.
+    pub const TIME_MAX: i64 = 1 << 40;
+
+    /// A time a skin gives (ms), within [`Self::TIME_MAX`].
+    pub fn time(ms: i64) -> i64 {
+        ms.clamp(-Self::TIME_MAX, Self::TIME_MAX)
+    }
+
+    pub fn add_key(&mut self, mut k: Key) {
+        k.time = Dst::time(k.time);
         let i = self.keys.partition_point(|e| e.time <= k.time);
         self.keys.insert(i, k);
     }
@@ -54,9 +64,11 @@ impl Dst {
         if self.keys.is_empty() || !self.ops.iter().all(|o| st.option(*o)) {
             return None;
         }
+        // (in i128 where times meet: a timer, a key or a loop may be
+        // anywhere an i64 reaches)
         let mut t = now;
         if self.timer > 0 {
-            t -= st.timer(self.timer)?;
+            t = t.saturating_sub(st.timer(self.timer)?);
         }
         let start = self.keys[0].time;
         let end = self.keys[self.keys.len() - 1].time;
@@ -69,7 +81,8 @@ impl Dst {
             t = if end == self.loop_ms {
                 self.loop_ms
             } else {
-                (t - self.loop_ms) % (end - self.loop_ms) + self.loop_ms
+                let (t, l, end) = (t as i128, self.loop_ms as i128, end as i128);
+                ((t - l).rem_euclid(end - l) + l) as i64
             };
         }
         if t < start {
@@ -79,7 +92,8 @@ impl Dst {
         let a = &self.keys[i];
         let (rect, color, angle) = match self.keys.get(i + 1) {
             Some(b) if self.acc != Acc::Hold && b.time > a.time => {
-                let mut r = (t - a.time) as f32 / (b.time - a.time) as f32;
+                let since = t as i128 - a.time as i128;
+                let mut r = since as f32 / (b.time as i128 - a.time as i128) as f32;
                 match self.acc {
                     Acc::Accelerate => r *= r,
                     Acc::Decelerate => r = 1.0 - (r - 1.0) * (r - 1.0),
@@ -215,5 +229,66 @@ mod tests {
         for t in [30, 59, 60, 1000, 123_457] {
             assert_eq!(one.eval(t, &St).unwrap().rect.x, 7.0, "{t}");
         }
+    }
+
+    /// Keys and loops at the ends of what an i64 holds, and a timer
+    /// anywhere: evaluated without overflow, and a skin's are kept within
+    /// `TIME_MAX` as it adds them.
+    #[test]
+    fn keys_and_loops_at_any_time() {
+        struct Now(i64);
+        impl SkinState for Now {
+            fn timer(&self, _: i32) -> Option<i64> {
+                Some(self.0)
+            }
+            fn option(&self, _: i32) -> bool {
+                true
+            }
+            fn number(&self, _: i32) -> Option<i64> {
+                None
+            }
+            fn text(&self, _: i32) -> Option<std::borrow::Cow<'_, str>> {
+                None
+            }
+            fn rate(&self, _: i32) -> f32 {
+                0.0
+            }
+        }
+        let mut d = Dst {
+            loop_ms: i64::MIN,
+            keys: vec![key(i64::MIN, 0.0), key(i64::MAX, 100.0)],
+            ..Default::default()
+        };
+        for timer in [0, i64::MIN, i64::MAX, -1, 1] {
+            d.timer = 0;
+            for now in [0, 1, -1, i64::MIN, i64::MAX] {
+                d.eval(now, &Now(timer));
+            }
+            d.timer = 41;
+            for now in [0, 1, -1, i64::MIN, i64::MAX] {
+                d.eval(now, &Now(timer));
+            }
+        }
+        d.loop_ms = i64::MAX - 1;
+        d.timer = 0;
+        for now in [0, i64::MAX, i64::MIN] {
+            d.eval(now, &Now(0));
+        }
+        // added: within TIME_MAX
+        let mut e = Dst::default();
+        e.add_key(key(i64::MIN, 0.0));
+        e.add_key(key(i64::MAX, 0.0));
+        let times: Vec<i64> = e.keys.iter().map(|k| k.time).collect();
+        assert_eq!(times, [-Dst::TIME_MAX, Dst::TIME_MAX]);
+        assert_eq!(Dst::time(-1), -1);
+        // the loop still wraps as before
+        let mut l = Dst {
+            loop_ms: 500,
+            ..Default::default()
+        };
+        l.add_key(key(0, 0.0));
+        l.add_key(key(1000, 100.0));
+        assert_eq!(l.eval(1250, &St).unwrap().rect.x, 75.0);
+        assert_eq!(l.eval(1500, &St).unwrap().rect.x, 50.0);
     }
 }

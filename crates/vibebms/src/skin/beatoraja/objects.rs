@@ -109,7 +109,7 @@ impl<'a> Ctx<'a> {
         let mut out = Dst {
             blend: crate::gfx::Blend::from_skin(i(d, "blend", 0) as i32),
             center: i(d, "center", 0).clamp(0, 9) as usize,
-            loop_ms: i(d, "loop", 0),
+            loop_ms: Dst::time(i(d, "loop", 0)),
             timer: self.dyn_id(d.get("timer"), ScriptKind::Timer).unwrap_or(0),
             // option ids, or conditions given as scripts (also `draw`)
             ops: arr(d.get("op"))
