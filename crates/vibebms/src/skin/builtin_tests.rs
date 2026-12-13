@@ -270,3 +270,53 @@ fn builtin_perspective_skins_load_and_reflow() {
         }
     }
 }
+
+/// The built-in skins, files the skin list shows.
+fn builtin_skin_files() -> Vec<std::path::PathBuf> {
+    install();
+    let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/builtin/skins/default");
+    let dir = Path::new(vfs::BUILTIN).join("skins/default");
+    let mut files: Vec<_> = std::fs::read_dir(disk)
+        .unwrap()
+        .map(|e| dir.join(e.unwrap().file_name()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    assert!(files.len() > 40, "{files:?}");
+    files
+}
+
+/// A check of each built-in skin, as `vibebms skin check` does it, finds
+/// no error and no warning, with each choice of their options.
+#[test]
+fn builtin_skins_check_clean() {
+    use vibebms_skin::check::{check_file, CheckOptions};
+    let decode = |p: &Path| {
+        crate::gfx::load_picture(p, &|_| {})
+            .map(|pic| (pic.w, pic.h))
+            .ok_or_else(|| "not decoded".to_string())
+    };
+    let mut o = CheckOptions::new(&crate::scene::skinselect::PreviewState);
+    o.video_size = &crate::gfx::video::size;
+    o.decode = Some(&decode);
+    for p in builtin_skin_files() {
+        let r = check_file(&p, &o);
+        let bad: Vec<_> = (r.findings.iter())
+            .filter(|f| f.severity >= vibebms_skin::findings::Severity::Warning)
+            .collect();
+        assert!(bad.is_empty(), "{}: {bad:#?}", p.display());
+    }
+}
+
+/// A check loads the built-in skins to the model the game loads.
+#[test]
+fn a_check_loads_the_builtin_skins_as_the_game_does() {
+    for p in builtin_skin_files() {
+        vibebms_skin::check::same_when_checked(
+            &p,
+            p.parent().unwrap(),
+            &crate::scene::skinselect::PreviewState,
+            &crate::skin::image_size,
+        );
+    }
+}

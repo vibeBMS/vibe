@@ -8,6 +8,8 @@ mod events;
 pub mod export;
 mod pacing;
 pub mod screenshot;
+#[cfg(desktop)]
+mod skintool;
 mod startup;
 mod viewer;
 #[cfg(target_arch = "wasm32")]
