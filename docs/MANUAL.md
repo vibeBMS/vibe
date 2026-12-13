@@ -549,7 +549,8 @@ there from the start; others can be added in `SETTINGS › LIBRARY`.
   page opens. A download comes into the library only after you say yes to it, one at a time. On the desktop and iOS
   the file is saved aside first and the game asks when it has arrived, showing its name, the host it came from and
   its size (the browser's window is out of the way meanwhile): OK brings it in, anything else deletes it. On Android
-  the question comes before the download. None over 16 GB is kept. A downloaded chart goes into its song's folder;
+  the question comes before the download. None over 16 GB is kept: a download is stopped and deleted once it passes
+  that (on the desktop and iOS the browser closes). A downloaded chart goes into its song's folder;
   when unsure, the app asks. The web build opens the system browser.
 - Downloads are kept in `downloads/`.
 - **Name song folders after their charts** (`SETTINGS › LIBRARY`, off by default): a downloaded song gets a folder
