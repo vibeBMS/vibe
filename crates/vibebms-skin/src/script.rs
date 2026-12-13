@@ -1047,6 +1047,20 @@ end
             )?;
             arm(&lua, limits.time);
             install_patterns(&lua)?;
+            // what a skin prints is for its author: to the log, not to the
+            // game's output (a report written there)
+            for name in ["print", "warn"] {
+                let f = lua.create_function(move |_, args: mlua::Variadic<mlua::Value>| {
+                    if log::log_enabled!(log::Level::Debug) {
+                        let said: Vec<String> = (args.iter())
+                            .map(|v| v.to_string().unwrap_or_else(|_| v.type_name().into()))
+                            .collect();
+                        log::debug!("skin script {name}: {}", said.join("\t"));
+                    }
+                    Ok(())
+                })?;
+                lua.globals().set(name, f)?;
+            }
             let expired_fn = lua.create_function(|lua, ()| Ok(expired(lua)))?;
             lua.load(GUARD)
                 .set_name("vibebms guard")
