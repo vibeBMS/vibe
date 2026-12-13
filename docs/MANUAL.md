@@ -530,6 +530,11 @@ lines wrapped; nothing in it is opened or fetched.
 Difficulty tables (bmstable format) list charts by level. The insane and normal tables, Satellite and Stella are
 there from the start; others can be added in `SETTINGS › LIBRARY`.
 
+- A table's page names its header and its data, and its server may redirect. The desktop and mobile builds fetch
+  those, and follow those redirects, only on the internet: no address of this computer or its network (by the name
+  or by the address the name stands for), and no redirect from `https` to `http`. A table you added at an address of
+  this computer or your network (written as one: `localhost`, `127.0.0.1`, `192.168.1.5`) is read there all the same,
+  with what it names on that same host and port.
 - Charts a table lists that are not installed show dimmed. Choosing one downloads its song and its separate chart
   (差分) in the app. When the song is in the library already, only the chart is fetched; a message says when none of
   its links works.
@@ -602,7 +607,9 @@ The BOF events of [vibeBMS/BMS](https://github.com/vibeBMS/BMS) (BOF22 to BOF200
 - For the others the app downloads from the authors' links. A link that needs a person on its page, or gives a page
   instead of an archive, opens that page.
 - The web build works the same way, through the vibeBMS proxy (see [Web build](#web-build)).
-- Other event lists or indexes can be added in the settings (`archives`). An index a list names is read only from
+- Other event lists or indexes can be added in the settings (`archives`). One is read at the address you wrote,
+  through redirects kept as a table's are ([Difficulty tables and downloads](#difficulty-tables-and-downloads)). An
+  index a list names is read only from
   a plain `https` address, through redirects that stay `https`, as a download's links are (the desktop and mobile
   builds ask no address of this computer or its network); entries that name another are left out, and the game says
   how many. A list names at most 2,000 events and an index at

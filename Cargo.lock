@@ -5126,6 +5126,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "ttf-parser",
  "ureq",
+ "url",
  "vibebms-audio",
  "vibebms-core",
  "vibebms-ir",

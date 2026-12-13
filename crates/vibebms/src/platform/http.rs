@@ -14,6 +14,11 @@
 //! Natively every request names vibeBMS ([`user_agent`]) unless it names
 //! itself; in browsers the browser's own User-Agent goes, which a page
 //! cannot change (nothing here tries).
+//!
+//! Natively a request goes where its [`Reach`] lets it: anywhere for an
+//! address the app has or the player gave for it (an IR server, the
+//! updater); for what a table or a list of events names, to hosts on the
+//! internet only, and no redirect from https to http.
 
 use super::{Duration, Instant};
 use bmseeker::hosts::STALL_MS;
@@ -80,6 +85,123 @@ pub fn request(
     req
 }
 
+/// Where a request may go natively (a browser keeps to its own rules, and
+/// the web build's requests go through the vibeBMS proxy, which keeps to
+/// these).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Reach {
+    /// Wherever its address and its redirects lead: an address the app has,
+    /// or one the player gave to be asked as it is (an IR server, which may
+    /// be on this machine).
+    #[default]
+    Any,
+    /// Hosts on the internet only: no host of this machine or its networks
+    /// ([`local_host`]: by its name or address as written, or by an address
+    /// its name resolves to), at the address asked and wherever a redirect
+    /// leads, and no redirect from https to http. `own`: the host and port
+    /// of the address the player gave, when that is written as one of this
+    /// machine or its networks (their own server): asked all the same, it
+    /// and no other.
+    Public { own: Option<String> },
+}
+
+impl Reach {
+    /// What an address the player gave (a table, a list of events) and
+    /// what it names are kept to: [`Reach::Public`], its own host asked
+    /// when it is written as a local one.
+    pub fn given(url: &str) -> Reach {
+        #[cfg(not(target_arch = "wasm32"))]
+        let own = (url.trim().parse::<ureq::http::Uri>().ok())
+            .filter(|u| u.host().is_some_and(local_host))
+            .and_then(|u| native::authority(&u));
+        #[cfg(target_arch = "wasm32")]
+        let own = {
+            let _ = url;
+            None
+        };
+        Reach::Public { own }
+    }
+}
+
+/// Whether the host name `host` (an IPv6 address with or without its
+/// brackets) is this machine or one of a network of its own: the name
+/// `localhost` (and those under it), an address that is unspecified,
+/// loopback, private, link-local, shared (100.64/10), unique-local or
+/// reserved, or that stands for one ([`local_address`]), or a number that
+/// is no plain IPv4 address (`2130706433`, `0x7f.1`, which a resolver
+/// reads as one); no name at all too. (BMSeeker keeps its downloads to the
+/// same rule.)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn local_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+    if let Ok(ip) = bare.unwrap_or(&host).parse() {
+        return local_address(ip);
+    }
+    // (a name's last label has a letter; a number's is an address)
+    let last = host.rsplit('.').next().unwrap_or("");
+    let hex = last.strip_prefix("0x");
+    last.is_empty()
+        || last.bytes().all(|b| b.is_ascii_digit())
+        || hex.is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether `ip` is this machine's or a network of its own's
+/// ([`local_host`]): also one reserved for tests between networks
+/// (198.18/15) or for later use (240/4), and an IPv6 address that stands
+/// for an IPv4 one that is (written as IPv4: mapped `::ffff:…`,
+/// compatible `::…`; translated: NAT64 `64:ff9b::…`, 6to4 `2002:…`), or
+/// that a network translates as it sees fit (NAT64's local-use
+/// `64:ff9b:1::/48`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn local_address(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(a) => {
+            let [x, y, ..] = a.octets();
+            x == 0
+                || a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || x >= 240
+                || (x == 100 && y & 0xc0 == 64)
+                || (x == 198 && y & 0xfe == 18)
+        }
+        std::net::IpAddr::V6(a) => match embedded_v4(a) {
+            Some(v4) => local_address(std::net::IpAddr::V4(v4)),
+            None => {
+                let s = a.segments();
+                a.is_unspecified()
+                    || a.is_loopback()
+                    || s[0] & 0xfe00 == 0xfc00
+                    || s[0] & 0xffc0 == 0xfe80
+                    || s[..3] == [0x64, 0xff9b, 1]
+            }
+        },
+    }
+}
+
+/// The IPv4 address an IPv6 one stands for: mapped (`::ffff:a.b.c.d`),
+/// compatible (`::a.b.c.d`, not `::` nor `::1`), NAT64's well-known prefix
+/// (`64:ff9b::a.b.c.d`) or 6to4's (`2002:aabb:ccdd::…`).
+#[cfg(not(target_arch = "wasm32"))]
+fn embedded_v4(a: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let s = a.segments();
+    let v4 = |hi: u16, lo: u16| std::net::Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+    if let Some(v4) = a.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    if s[..6] == [0; 6] && !a.is_unspecified() && !a.is_loopback() {
+        return Some(v4(s[6], s[7]));
+    }
+    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return Some(v4(s[6], s[7]));
+    }
+    (s[0] == 0x2002).then(|| v4(s[1], s[2]))
+}
+
 /// The largest answer kept (bytes, as decoded) unless its request is for
 /// a file and names its size ([`stream`]): pages, lists, tables and IR
 /// answers are JSON or HTML of a few megabytes at most (a player's every
@@ -102,11 +224,18 @@ trait Taker: Send + 'static {
     fn done(self, end: Result<(), NetError>);
 }
 
-/// Send `req` and give its answer to `taker` as it comes. The request
-/// ends, for the taker, when the body is whole, when it is larger than
-/// `limit` bytes, when the taker fails, when `progress` is cancelled, or
-/// when no data has come for `bmseeker::hosts`' stall time (60 s).
-fn receive(req: ehttp::Request, limit: u64, progress: Option<Arc<Progress>>, taker: impl Taker) {
+/// Send `req`, kept to `reach`, and give its answer to `taker` as it
+/// comes. The request ends, for the taker, when the body is whole, when it
+/// is larger than `limit` bytes, when the taker fails, when `progress` is
+/// cancelled, or when no data has come for `bmseeker::hosts`' stall time
+/// (60 s).
+fn receive(
+    req: ehttp::Request,
+    reach: Reach,
+    limit: u64,
+    progress: Option<Arc<Progress>>,
+    taker: impl Taker,
+) {
     // (the taker until it is done, when data last came, the body so far)
     struct St<T: Taker> {
         taker: Option<T>,
@@ -158,7 +287,7 @@ fn receive(req: ehttp::Request, limit: u64, progress: Option<Arc<Progress>>, tak
             false
         });
     }
-    start(identified(req), move |part| {
+    start(identified(req), reach, move |part| {
         let mut g = lock(&state);
         let st = &mut *g;
         let Some(taker) = st.taker.as_mut() else {
@@ -197,25 +326,35 @@ fn receive(req: ehttp::Request, limit: u64, progress: Option<Arc<Progress>>, tak
     });
 }
 
-/// Send `req` in the background and give `on_part` its answer as it
-/// comes, until it says to stop: the head, the body in chunks, then an
-/// empty chunk at its end; or why there is no more.
+/// Send `req` in the background, natively kept to `reach`, and give
+/// `on_part` its answer as it comes, until it says to stop: the head, the
+/// body in chunks, then an empty chunk at its end; or why there is no
+/// more.
 fn start(
     req: ehttp::Request,
+    reach: Reach,
     on_part: impl Fn(Result<Part, String>) -> ControlFlow<()> + Send + 'static,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
-    super::thread::spawn("http", move || native::run(&native::AGENT, &req, &on_part));
+    super::thread::spawn("http", move || match reach {
+        Reach::Any => native::run(&native::AGENT, &req, &on_part),
+        Reach::Public { own } => native::run_public(&req, own.as_deref(), &on_part),
+    });
     #[cfg(target_arch = "wasm32")]
-    ehttp::streaming::fetch(req, on_part);
+    {
+        let _ = reach;
+        ehttp::streaming::fetch(req, on_part);
+    }
 }
 
 /// Requests natively: ureq, with the times a server is given.
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{ControlFlow, Duration, Part, STALL_MS};
+    use super::{local_address, local_host, ControlFlow, Duration, Part, STALL_MS};
     use std::io::Read;
     use std::sync::LazyLock;
+    use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+    use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
     use ureq::Agent;
 
     /// How long a host's address may take to be found, and a server to
@@ -227,12 +366,23 @@ mod native {
     /// answer once asked.
     const ANSWER_STARTS: Duration = Duration::from_secs(30);
 
-    /// An agent whose servers have `answer_starts` to take a request and
-    /// to begin their answer, and `stall` between two reads (the
-    /// handshake's and the body's). Statuses are answers, the system's
-    /// certificates are trusted on desktops (corporate proxies, custom
-    /// CAs), and each request has a connection of its own.
-    pub(super) fn agent(answer_starts: Duration, stall: Duration) -> Agent {
+    /// The redirects a request follows (ureq's own number, which [`AGENT`]
+    /// follows by itself).
+    const HOPS: usize = 10;
+
+    /// What asking a host of this machine or its networks comes to, where
+    /// a request may not ([`super::Reach::Public`]).
+    pub(super) const LOCAL: &str = "not asked: an address of this machine or its own network";
+
+    /// The settings of an agent whose servers have `answer_starts` to take
+    /// a request and to begin their answer, and `stall` between two reads
+    /// (the handshake's and the body's). Statuses are answers, the
+    /// system's certificates are trusted on desktops (corporate proxies,
+    /// custom CAs), and each request has a connection of its own.
+    fn config(
+        answer_starts: Duration,
+        stall: Duration,
+    ) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         let tls = ureq::tls::TlsConfig::builder();
         #[cfg(desktop)]
         let tls = tls.root_certs(ureq::tls::RootCerts::PlatformVerifier);
@@ -246,17 +396,90 @@ mod native {
             .timeout_send_body(Some(answer_starts))
             .timeout_recv_response(Some(answer_starts))
             .timeout_per_read(Some(stall))
-            .build()
-            .into()
+    }
+
+    /// An agent of [`config`]'s, which follows redirects by itself.
+    pub(super) fn agent(answer_starts: Duration, stall: Duration) -> Agent {
+        config(answer_starts, stall).build().into()
     }
 
     pub(super) static AGENT: LazyLock<Agent> =
         LazyLock::new(|| agent(ANSWER_STARTS, Duration::from_millis(STALL_MS)));
 
-    /// `req` sent through `agent`, with its headers and its own time for
-    /// the whole body (`timeout`; none: the stall time alone ends it).
+    /// The agents of [`run_public`]: redirects are answers (it follows
+    /// them), and connections go to public addresses only ([`Public`]), but
+    /// for the player's own host ([`OWN`]).
+    static PUBLIC: LazyLock<Agent> = LazyLock::new(|| {
+        let config = config(ANSWER_STARTS, Duration::from_millis(STALL_MS));
+        Agent::with_parts(
+            config.max_redirects(0).build(),
+            DefaultConnector::new(),
+            Public(DefaultResolver::default()),
+        )
+    });
+    static OWN: LazyLock<Agent> = LazyLock::new(|| {
+        let config = config(ANSWER_STARTS, Duration::from_millis(STALL_MS));
+        config.max_redirects(0).build().into()
+    });
+
+    /// A name that resolved to an address of this machine or its networks
+    /// ([`Public`]).
+    #[derive(Debug)]
+    struct Local;
+
+    impl std::fmt::Display for Local {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str(LOCAL)
+        }
+    }
+
+    impl std::error::Error for Local {}
+
+    /// Names resolved as ureq resolves them, but to public addresses only:
+    /// a name that gives one of this machine or its networks
+    /// ([`local_address`]) is not connected to, whatever it is called and
+    /// whenever it is looked up (each connection is to what was resolved
+    /// for it). A proxy the request is set to go through is the user's
+    /// own, wherever it is (and it resolves the hosts asked through it
+    /// itself).
+    #[derive(Debug)]
+    pub(super) struct Public(pub(super) DefaultResolver);
+
+    impl Resolver for Public {
+        fn resolve(
+            &self,
+            uri: &ureq::http::Uri,
+            config: &ureq::config::Config,
+            timeout: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            let addrs = self.0.resolve(uri, config, timeout)?;
+            let proxy = config.proxy().is_some_and(|p| {
+                Some(p.host()) == uri.host() && uri.port_u16().is_none_or(|port| port == p.port())
+            });
+            if !proxy && addrs.iter().any(|a| local_address(a.ip())) {
+                return Err(ureq::Error::Other(Box::new(Local)));
+            }
+            Ok(addrs)
+        }
+    }
+
+    /// `uri`'s host and port (its scheme's when it names none), as
+    /// [`super::Reach::Public`]'s `own` holds them.
+    pub(super) fn authority(uri: &ureq::http::Uri) -> Option<String> {
+        let port = uri.port_u16().or(match uri.scheme_str()? {
+            s if s.eq_ignore_ascii_case("https") => Some(443),
+            s if s.eq_ignore_ascii_case("http") => Some(80),
+            _ => None,
+        })?;
+        Some(format!("{}:{port}", uri.host()?.to_ascii_lowercase()))
+    }
+
+    /// `req` sent to `url` through `agent`, with its headers and its own
+    /// time for the whole body (`timeout`; none: the stall time alone ends
+    /// it).
     fn send(
         agent: &Agent,
+        url: &str,
         req: &ehttp::Request,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         fn set<B>(mut b: ureq::RequestBuilder<B>, req: &ehttp::Request) -> ureq::RequestBuilder<B> {
@@ -274,11 +497,71 @@ mod native {
             false => set(b, req).force_send_body().send(&req.body[..]),
         };
         match req.method {
-            ehttp::Method::POST => with_body(agent.post(&req.url)),
-            ehttp::Method::PUT => with_body(agent.put(&req.url)),
-            ehttp::Method::DELETE => without(agent.delete(&req.url)),
-            _ => without(agent.get(&req.url)),
+            ehttp::Method::POST => with_body(agent.post(url)),
+            ehttp::Method::PUT => with_body(agent.put(url)),
+            ehttp::Method::DELETE => without(agent.delete(url)),
+            _ => without(agent.get(url)),
         }
+    }
+
+    /// A failure of ureq's as it is said.
+    fn said(e: ureq::Error) -> String {
+        match e {
+            ureq::Error::Other(e) if e.is::<Local>() => LOCAL.into(),
+            e => e.to_string(),
+        }
+    }
+
+    /// Where the answer of `from` with `status` and `location` sends a
+    /// request next, if it is a redirect: an http or https address, not
+    /// from https to http.
+    pub(super) fn redirect(
+        from: &str,
+        status: u16,
+        location: Option<&[u8]>,
+    ) -> Option<Result<String, String>> {
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return None;
+        }
+        let to = std::str::from_utf8(location?).ok().map(str::trim);
+        let to = to.and_then(|to| url::Url::parse(from).and_then(|u| u.join(to)).ok());
+        let Some(to) = to.filter(|u| ["http", "https"].contains(&u.scheme())) else {
+            return Some(Err(
+                "a redirect to an address that is not a web page's".into()
+            ));
+        };
+        let https = |u: &str| u.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:"));
+        if https(from) && to.scheme() != "https" {
+            return Some(Err("a redirect from https to http: not followed".into()));
+        }
+        Some(Ok(to.into()))
+    }
+
+    /// `req`'s answer kept to [`super::Reach::Public`] (`own`: the
+    /// player's own host and port): each address on its way, its own and
+    /// where each redirect leads, asked only when it is on the internet
+    /// (or is `own`), its redirects followed here (a GET's; another's
+    /// redirect is its answer).
+    fn public(
+        req: &ehttp::Request,
+        own: Option<&str>,
+    ) -> Result<ureq::http::Response<ureq::Body>, String> {
+        let mut at = req.url.trim().to_string();
+        for _ in 0..=HOPS {
+            let uri: ureq::http::Uri = at.parse().map_err(|e| format!("{e}"))?;
+            let agent = match uri.host() {
+                _ if own.is_some() && authority(&uri).as_deref() == own => &OWN,
+                Some(host) if !local_host(host) => &PUBLIC,
+                _ => return Err(LOCAL.into()),
+            };
+            let res = send(agent, &at, req).map_err(said)?;
+            let location = res.headers().get("location").map(|l| l.as_bytes());
+            match redirect(&at, res.status().as_u16(), location) {
+                Some(to) if req.method == ehttp::Method::GET => at = to?,
+                _ => return Ok(res),
+            }
+        }
+        Err(format!("more than {HOPS} redirects"))
     }
 
     /// Send `req` (a method [`super::request`] makes) through `agent` on
@@ -288,10 +571,27 @@ mod native {
         req: &ehttp::Request,
         on_part: &dyn Fn(Result<Part, String>) -> ControlFlow<()>,
     ) {
-        let mut res = match send(agent, req) {
+        give(send(agent, &req.url, req).map_err(said), on_part)
+    }
+
+    /// [`run`], kept to [`super::Reach::Public`] ([`public`]).
+    pub(super) fn run_public(
+        req: &ehttp::Request,
+        own: Option<&str>,
+        on_part: &dyn Fn(Result<Part, String>) -> ControlFlow<()>,
+    ) {
+        give(public(req, own), on_part)
+    }
+
+    /// `res` given to `on_part` as it comes.
+    fn give(
+        res: Result<ureq::http::Response<ureq::Body>, String>,
+        on_part: &dyn Fn(Result<Part, String>) -> ControlFlow<()>,
+    ) {
+        let mut res = match res {
             Ok(r) => r,
             Err(e) => {
-                let _ = on_part(Err(e.to_string()));
+                let _ = on_part(Err(e));
                 return;
             }
         };
@@ -358,19 +658,21 @@ impl<D: FnOnce(Result<Response, NetError>) + Send + 'static> Taker for Whole<D> 
     }
 }
 
-/// Send `req`: its answer, of `limit` bytes at most, or why none came.
+/// Send `req`, kept to `reach`: its answer, of `limit` bytes at most, or
+/// why none came.
 pub(super) fn call(
     req: ehttp::Request,
+    reach: Reach,
     limit: u64,
     on_done: impl FnOnce(Result<Response, NetError>) + Send + 'static,
 ) {
-    receive(req, limit, None, Whole(Response::default(), on_done))
+    receive(req, reach, limit, None, Whole(Response::default(), on_done))
 }
 
 /// Send `req`: the body of its answer, or why there is none (a status as
 /// `NetError::Status`, which bmseeker's retries and checks look at).
 pub fn fetch(req: ehttp::Request, on_done: impl FnOnce(Answer) + Send + 'static) {
-    call(req, BODY_MAX, move |r| {
+    call(req, Reach::Any, BODY_MAX, move |r| {
         on_done(r.and_then(|r| match r.status {
             200..=299 => Ok(r.body),
             n => Err(NetError::Status(n)),
@@ -424,7 +726,7 @@ fn exchange_within(
             f(Err(NetError::Stalled(limit.as_secs())));
         }
     });
-    call(req, BODY_MAX, move |r| {
+    call(req, Reach::Any, BODY_MAX, move |r| {
         if let Some(f) = take(&done) {
             f(r);
         }
@@ -434,18 +736,19 @@ fn exchange_within(
 /// GET `url`: its answer's body ([`BODY_MAX`] at most), or why there is
 /// none.
 pub fn http_get(url: &str, on_done: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static) {
-    http_get_within(url, BODY_MAX, on_done)
+    http_get_within(url, Reach::Any, BODY_MAX, on_done)
 }
 
-/// GET `url`: its answer's body, of `limit` bytes at most, or why there is
-/// none (a status with the URL asked).
+/// GET `url`, kept to `reach`: its answer's body, of `limit` bytes at
+/// most, or why there is none (a status with the URL asked).
 pub fn http_get_within(
     url: &str,
+    reach: Reach,
     limit: u64,
     on_done: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static,
 ) {
     let url = url.to_string();
-    call(ehttp::Request::get(&url), limit, move |r| {
+    call(ehttp::Request::get(&url), reach, limit, move |r| {
         on_done(match r {
             Ok(r) if (200..=299).contains(&r.status) => Ok(r.body),
             Ok(r) => Err(format!("HTTP {} {url}", r.status)),
@@ -455,14 +758,16 @@ pub fn http_get_within(
 }
 
 /// GET `url` (a file: of `limit` bytes at most, taking as long as data
-/// keeps coming), its body given to `sink` as it comes; then `on_done`
-/// with how it ended and where its redirects ended when the answer says
-/// so (the vibeBMS proxy's `X-Final-Url`, a refusal's too). It reports to
+/// keeps coming; kept to `reach`), its body given to `sink` as it comes;
+/// then `on_done` with how it ended and where its redirects ended when
+/// the answer says so (the vibeBMS proxy's `X-Final-Url`, a refusal's
+/// too). It reports to
 /// `progress`, and ends when that is cancelled, when `sink` fails, when
 /// the body is larger than `limit` or when no data has come for
 /// `bmseeker::hosts`' stall time (60 s).
 pub fn stream(
     url: &str,
+    reach: Reach,
     limit: u64,
     progress: Option<Arc<Progress>>,
     sink: impl FnMut(&[u8]) -> Result<(), String> + Send + 'static,
@@ -513,7 +818,7 @@ pub fn stream(
         progress: progress.clone(),
         moved: None,
     };
-    receive(req, limit, progress, file)
+    receive(req, reach, limit, progress, file)
 }
 
 /// `host` is this computer.
@@ -708,6 +1013,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         stream(
             &url,
+            Reach::Any,
             BODY_MAX,
             Some(p.clone()),
             |_| Ok(()),
@@ -750,7 +1056,7 @@ pub(crate) mod tests {
         let whole = Whole(Response::default(), move |r| {
             let _ = tx.send(r);
         });
-        receive(ehttp::Request::get(url), limit, None, whole);
+        receive(ehttp::Request::get(url), Reach::Any, limit, None, whole);
         rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap()
     }
 
@@ -832,6 +1138,7 @@ pub(crate) mod tests {
         let sink = got.clone();
         stream(
             &url,
+            Reach::Any,
             1 << 20,
             None,
             move |c| {
@@ -956,6 +1263,217 @@ pub(crate) mod tests {
             Some(bmseeker::config::HTTP_CLIENT),
             "{head}: bmseeker's config::HTTP_CLIENT is not this build's ureq"
         );
+    }
+
+    /// The hosts that are this machine or a network of its own, by name
+    /// and by address, however the address is written (as BMSeeker's
+    /// downloads take them).
+    #[test]
+    fn local_hosts() {
+        for h in [
+            "localhost",
+            "LocalHost.",
+            "a.localhost",
+            "127.0.0.1",
+            "127.8.9.1",
+            "0.0.0.0",
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.255",
+            "255.255.255.255",
+            "[::1]",
+            "::1",
+            "[::]",
+            "[fe80::1]",
+            "[fd00::1]",
+            "[fc00::1]",
+            "[::ffff:127.0.0.1]",
+            "[::ffff:192.168.0.1]",
+            // reserved: tests between networks, later use
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.1",
+            "254.1.2.3",
+            // IPv6 that stands for such an IPv4 address
+            "[::127.0.0.1]",
+            "[::10.0.0.1]",
+            "[64:ff9b::127.0.0.1]",
+            "[64:ff9b::a9fe:a9fe]",
+            "[64:ff9b::192.168.1.1]",
+            "[2002:7f00:1::1]",
+            "[2002:c0a8:101::]",
+            "[2002:a9fe:a9fe:1:2:3:4:5]",
+            // translated as a network sees fit
+            "[64:ff9b:1::1]",
+            "[64:ff9b:1:ffff::8.8.8.8]",
+            // what a resolver reads as an address
+            "2130706433",
+            "0x7f000001",
+            "127.1",
+            "0x7f.0.0.1",
+            "",
+        ] {
+            assert!(local_host(h), "{h}");
+        }
+        for h in [
+            "example.com",
+            "localhost.example.com",
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.128.0.1",
+            "192.169.1.1",
+            "[2001:db8::1]",
+            "[::ffff:8.8.8.8]",
+            "198.17.255.255",
+            "198.20.0.1",
+            "239.255.255.255",
+            "[::8.8.8.8]",
+            "[64:ff9b::8.8.8.8]",
+            "[64:ff9b:2::1]",
+            "[2002:808:808::1]",
+            "[2003::1]",
+            "1drv.ms",
+            "a.0x.dev",
+        ] {
+            assert!(!local_host(h), "{h}");
+        }
+    }
+
+    /// The player's own host is kept only when they wrote a local one: a
+    /// name on the internet is checked as every other is, by where it
+    /// resolves to.
+    #[test]
+    fn a_players_own_host() {
+        let own = |u: &str| match Reach::given(u) {
+            Reach::Public { own } => own,
+            Reach::Any => panic!("{u}"),
+        };
+        assert_eq!(
+            own("http://127.0.0.1:8080/t/").as_deref(),
+            Some("127.0.0.1:8080")
+        );
+        assert_eq!(own(" http://LocalHost/t").as_deref(), Some("localhost:80"));
+        assert_eq!(
+            own("https://192.168.1.5/t").as_deref(),
+            Some("192.168.1.5:443")
+        );
+        assert_eq!(own("http://[::1]:9/t").as_deref(), Some("[::1]:9"));
+        for public in [
+            "https://table.example/t.html",
+            "http://8.8.8.8/",
+            "not an address",
+        ] {
+            assert_eq!(own(public), None, "{public}");
+        }
+    }
+
+    /// Where a redirect leads: read against the address it answered, a
+    /// web address, and never from https to http.
+    #[test]
+    fn redirects() {
+        let to = |from: &str, status: u16, loc: &str| {
+            native::redirect(from, status, Some(loc.as_bytes()))
+        };
+        assert_eq!(to("https://a.example/t/p.html", 200, "/x"), None);
+        assert_eq!(native::redirect("https://a.example/", 302, None), None);
+        assert_eq!(
+            to("https://a.example/t/p.html", 302, "h.json"),
+            Some(Ok("https://a.example/t/h.json".into()))
+        );
+        assert_eq!(
+            to("http://a.example/", 301, "https://b.example/d"),
+            Some(Ok("https://b.example/d".into()))
+        );
+        assert_eq!(
+            to("http://a.example/", 308, "http://b.example/d"),
+            Some(Ok("http://b.example/d".into()))
+        );
+        assert_eq!(
+            to("https://a.example/", 303, " //b.example/d "),
+            Some(Ok("https://b.example/d".into()))
+        );
+        for (from, loc) in [
+            ("https://a.example/", "http://a.example/"),
+            ("HTTPS://a.example/", "http://b.example/d"),
+            ("https://a.example/", "file:///etc/passwd"),
+            ("https://a.example/", "javascript:alert(1)"),
+        ] {
+            assert!(matches!(to(from, 307, loc), Some(Err(_))), "{from} → {loc}");
+        }
+    }
+
+    /// A name that resolves to this machine is not connected to, whatever
+    /// it is called: the address it gives is checked, not only the name.
+    #[test]
+    fn a_name_that_resolves_to_this_machine_is_not_asked() {
+        use ureq::unversioned::resolver::{DefaultResolver, Resolver};
+        use ureq::unversioned::transport::NextTimeout;
+        let public = native::Public(DefaultResolver::default());
+        let config = ureq::config::Config::default();
+        let uri: ureq::http::Uri = "http://localhost:9/".parse().unwrap();
+        let r = public.resolve(&uri, &config, NextTimeout::default());
+        assert!(
+            matches!(&r, Err(ureq::Error::Other(e)) if e.to_string() == native::LOCAL),
+            "{r:?}"
+        );
+        assert!(DefaultResolver::default()
+            .resolve(&uri, &config, NextTimeout::default())
+            .is_ok());
+    }
+
+    /// GET `url` kept to the player's address `given`: the body, or why
+    /// there is none.
+    fn get_given(url: &str, given: &str) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::channel();
+        http_get_within(url, Reach::given(given), BODY_MAX, move |r| {
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+    }
+
+    /// An address the player gave on this machine is asked, and its
+    /// redirects on it; a redirect to another host of this machine is not
+    /// followed, and nor is any address on it when the player's is on the
+    /// internet.
+    #[test]
+    fn a_public_request_asks_no_other_local_host() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        let (url, _) = serve(vec![ok]);
+        assert_eq!(get_given(&format!("{url}/f"), &url).unwrap(), b"ok");
+        // a redirect on the same host and port
+        let (url, _) = serve(vec![
+            "HTTP/1.1 302 Found\r\nLocation: /g\r\nContent-Length: 0\r\n\r\n",
+            ok,
+        ]);
+        assert_eq!(get_given(&format!("{url}/f"), &url).unwrap(), b"ok");
+        // to another host of this machine: never asked
+        let (other, asked) = serve(vec![ok]);
+        let other = other.replace("127.0.0.1", "localhost");
+        let moved =
+            format!("HTTP/1.1 302 Found\r\nLocation: {other}/f\r\nContent-Length: 0\r\n\r\n");
+        let (url, _) = serve(vec![Box::leak(moved.into_boxed_str())]);
+        let e = get_given(&format!("{url}/f"), &url).unwrap_err();
+        assert!(e.contains(native::LOCAL), "{e}");
+        // the player's address on the internet: nothing of this machine
+        let e = get_given(&format!("{url}/f"), "https://table.example/").unwrap_err();
+        assert!(e.contains(native::LOCAL), "{e}");
+        assert!(asked
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err());
+        // as it was for an address that may be anywhere
+        assert_eq!(get_given_any(&format!("{other}/f")).unwrap(), b"ok");
+    }
+
+    fn get_given_any(url: &str) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::channel();
+        http_get(url, move |r| {
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! effects done asynchronously, one after another. A job asks again after
 //! a server's passing failure itself.
 
-use super::http::{call, request};
+use super::http::{call, request, Reach};
 use super::IS_WEB;
 use bmseeker::hosts::Context;
 use bmseeker::install::job::{Effect, Fed, Job, Step, TaskJob, Unserved};
@@ -20,11 +20,13 @@ type Done<O> = Box<dyn FnOnce(O) + Send>;
 const SLEEP_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// What a job's effects are done with: the progress its files report to,
-/// the refusals they keep to (none for a table's load: vibeBMS's own).
+/// the refusals they keep to (none for a table's load: vibeBMS's own), and
+/// where its requests may go natively.
 #[derive(Clone, Default)]
 struct Net {
     progress: Option<Arc<Progress>>,
     refused: Option<Arc<Refusals>>,
+    reach: Reach,
 }
 
 /// What runs a job of the player's: [`run_job`]; in tests also
@@ -70,6 +72,8 @@ where
     let net = Net {
         progress: cx.progress.clone(),
         refused: Some(cx.refused.clone()),
+        // (the proxy keeps to its own; natively only tests run it)
+        reach: Reach::Any,
     };
     drive(job, net, on_done)
 }
@@ -100,7 +104,11 @@ where
 /// Do `effect`, kept to `net`'s refusals, then `then` with what came of
 /// it.
 fn perform(effect: Effect, net: Net, then: impl FnOnce(Fed) + Send + 'static) {
-    let Net { progress, refused } = net;
+    let Net {
+        progress,
+        refused,
+        reach,
+    } = net;
     if let Some(fed) = refused
         .as_ref()
         .and_then(|r| r.before(&effect, progress.as_deref()))
@@ -135,7 +143,7 @@ fn perform(effect: Effect, net: Net, then: impl FnOnce(Fed) + Send + 'static) {
                     body,
                 ),
             };
-            call(req, limit, move |a| {
+            call(req, reach, limit, move |a| {
                 let a = a.and_then(|r| match r.status {
                     200..=299 => Ok(r.body),
                     n => Err(unserved(
@@ -156,6 +164,7 @@ fn perform(effect: Effect, net: Net, then: impl FnOnce(Fed) + Send + 'static) {
             let announced = progress.clone();
             super::stream(
                 &asked(&target.url),
+                reach,
                 DOWNLOAD_MAX,
                 progress,
                 move |c| {
@@ -207,14 +216,22 @@ fn perform(effect: Effect, net: Net, then: impl FnOnce(Fed) + Send + 'static) {
 }
 
 /// Load a difficulty table (page → header → data, with mirror fallback).
+/// The table names its other files and its server may redirect: natively
+/// they are asked on the internet only, as a download's links are, and at
+/// the table's own address where the player gave one of this machine or
+/// its networks ([`Reach::given`]).
 pub fn load_table(
     url: &str,
     on_done: impl FnOnce(Result<bmseeker::table::DifficultyTable, String>) + Send + 'static,
 ) {
+    let net = Net {
+        reach: Reach::given(url),
+        ..Net::default()
+    };
     // web: table servers send no CORS headers; the vibeBMS proxy does
     drive(
         TaskJob::new(bmseeker::table::TableLoader::new(url)),
-        Net::default(),
+        net,
         move |r| on_done(r.map_err(|e| e.to_string())),
     );
 }
@@ -380,6 +397,57 @@ mod tests {
         let got = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(got[..3].iter().all(|g| g.contains("Refused")), "{got:?}");
         assert_eq!(got[3], "woke");
+    }
+
+    /// A server giving `answers` in turn (one per connection): its address,
+    /// and whether it was asked.
+    fn answering(answers: Vec<String>) -> (String, std::sync::mpsc::Receiver<String>) {
+        let leak = |a: String| -> &'static str { Box::leak(a.into_boxed_str()) };
+        super::super::http::tests::serve(answers.into_iter().map(leak).collect())
+    }
+
+    fn ok(body: &str) -> String {
+        let n = body.len();
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}")
+    }
+
+    fn table(url: &str) -> Result<bmseeker::table::DifficultyTable, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        load_table(url, move |r| {
+            let _ = tx.send(r);
+        });
+        rx.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+
+    /// A table is asked where the player wrote it, whatever that is, as is
+    /// what it names on that host; what it names elsewhere, and where a
+    /// redirect leads, only on the internet: no other host of this machine
+    /// or its networks.
+    #[test]
+    fn a_table_leads_to_no_other_local_host() {
+        let header = r#"{"name":"T","symbol":"t","data_url":"d.json"}"#;
+        // on the player's own server: asked
+        let (own, _) = answering(vec![
+            ok(r#"<meta name="bmstable" content="h.json">"#),
+            ok(header),
+            ok("[]"),
+        ]);
+        let t = table(&format!("{own}/t.html")).unwrap();
+        assert_eq!(t.header.name, "T");
+
+        // another host of this machine (`localhost`, the same machine as
+        // 127.0.0.1 but not the host the player wrote): never asked
+        let (other, asked) = answering(vec![ok(header), ok(header)]);
+        let other = other.replace("127.0.0.1", "localhost");
+        let named = format!(r#"<meta name="bmstable" content="{other}/h.json">"#);
+        let moved =
+            format!("HTTP/1.1 302 Found\r\nLocation: {other}/h.json\r\nContent-Length: 0\r\n\r\n");
+        let (page, _) = answering(vec![ok(&named), moved]);
+        for _ in 0..2 {
+            let e = table(&format!("{page}/t.html")).unwrap_err();
+            assert!(e.contains("not asked"), "{e}");
+        }
+        assert!(asked.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
     /// A job that waits ten minutes.
