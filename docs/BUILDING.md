@@ -462,7 +462,7 @@ build that has the key takes the list only with a signature that matches.
   - the new signature beside the previous list: the signature does not match, so nothing is offered.
   - the new list and signature: all of its files are already there.
   A cut-off upload heals with the next good run. No case installs a file whose SHA-256 differs from the signed list.
-- Without `tools/update_key.pub` (until the key is made), `sign-update` and `verify-update` do nothing, the release
+- Without `tools/update_key.pub` (a fork that has made no key of its own), `sign-update` and `verify-update` do nothing, the release
   has no `latest.json.sig`, and builds check only the SHA-256, as before.
 - The stable channel to come is a part of the same `latest.json`: the same file, the same key and signature.
 
