@@ -157,7 +157,8 @@ full screen. How it differs from the desktop: [docs/MANUAL.md](docs/MANUAL.md#we
 crates/vibebms-core     parsing, timing, judging, gauges, scores (no platform dependencies)
 crates/vibebms-audio    decoders and mixer
 crates/vibebms-ir       IR client
-crates/vibebms          the app (winit + wgpu, skins, scenes)
+crates/vibebms-skin     skins: LR2 and beatoraja files read into a model, their Lua scripts and animations
+crates/vibebms          the app (winit + wgpu, skins drawn, scenes)
 crates/vibebms-web      web entry point
 crates/vibebms-lua-web  Lua for the web build
 crates/vibebms-android  Android entry point

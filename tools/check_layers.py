@@ -96,7 +96,7 @@ CONDITIONS_AT_HOME = ["platform", "app", "browser"]
 CONDITIONS = {
     "app::screenshot": 2, "audio::loudness": 1, "config": 1, "ctx": 11, "gfx": 12, "gfx::video": 5, "i18n": 3,
     "input": 13, "integrations": 28, "ir": 5, "lib": 1, "library": 12, "library::replay": 2, "net": 1,
-    "net::links": 5, "paths": 2, "scene": 40, "skin": 2, "update": 12,
+    "net::links": 5, "paths": 2, "scene": 40, "update": 12,
 }
 
 # What names a platform in a cfg (as patterns): the target's predicates, and
