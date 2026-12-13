@@ -177,6 +177,11 @@ pub fn find_skins(dir: &std::path::Path) -> Vec<(PathBuf, SkinType, String)> {
     found
 }
 
+/// Built with `testkit`: the fixtures of this crate's tests, and the short
+/// time limits its tests give Lua skins, which a game's skins would run
+/// out of.
+pub const TESTKIT: bool = cfg!(feature = "testkit");
+
 /// Time a listing of the skins gives Lua skins to say what they are (a
 /// folder of skins that take long to); the rest come with a later one.
 #[cfg(not(any(test, feature = "testkit")))]
