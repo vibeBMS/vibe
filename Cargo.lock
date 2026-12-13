@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "bmseeker"
 version = "0.1.0-dev"
-source = "git+https://github.com/vibeBMS/BMSeeker#3c80638e59c3af77a6dc2fe09e6616394489de7c"
+source = "git+https://github.com/vibeBMS/BMSeeker#3f03a2d9333996eaf926e6e788339dd0824696e8"
 dependencies = [
  "aes",
  "delharc",
@@ -399,7 +399,7 @@ dependencies = [
  "md-5",
  "serde",
  "serde_json",
- "sevenz-rust2",
+ "sevenz-rust2 0.27.0",
  "sha2 0.11.3",
  "tar",
  "unicode-normalization",
@@ -2526,6 +2526,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef1d73c59a56771343712b22ea5615092c612c16ba291c0979e3105dfeec4890"
 
 [[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
+
+[[package]]
 name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4177,10 +4183,22 @@ version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5e465701779cbc6d0d10cf907f175035cfdd50b8d3cb628d7f1f435ef02972f"
 dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2 0.25.0",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e668242e054ba8b7360918104c30c6685bdedf847909a784cf267d002f40a6a"
+dependencies = [
  "bzip2",
  "crc32fast",
  "js-sys",
- "lzma-rust2",
+ "lzma-rust2 0.26.1",
  "ppmd-rust",
  "wasm-bindgen",
 ]
@@ -4624,7 +4642,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -5116,7 +5134,7 @@ dependencies = [
  "self-replace",
  "serde",
  "serde_json",
- "sevenz-rust2",
+ "sevenz-rust2 0.25.0",
  "sha2 0.11.3",
  "sys-locale",
  "toml 1.2.3+spec-1.1.0",
