@@ -10,10 +10,9 @@
 //! so on, so it plays at its own speed with fewer frames; one that cannot
 //! keep two frames is a still image.
 
-use super::{Gfx, TexId};
+use super::{Gfx, TexId, SMALL};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const SMALL: bool = cfg!(small_device);
 const MB: usize = 1 << 20;
 /// The frames one animation keeps (bytes of RGBA).
 const PER_ANIM: usize = if SMALL { 32 * MB } else { 128 * MB };

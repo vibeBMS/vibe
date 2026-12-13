@@ -25,16 +25,9 @@ impl Tex {
     }
 }
 
-/// The decoded pixels (bytes) a skin's images take together at most, as
-/// [`crate::formats::MAX_PIXELS`] is for one of them: the images past it
-/// are not drawn. A skin of many sheets at 2048×2048 or 4096×4096 takes
-/// tens to hundreds of megabytes; this is 128 of the larger (a quarter of
-/// it where memory is short).
-const MAX_SKIN_BYTES: usize = if cfg!(small_device) {
-    512 << 20
-} else {
-    2 << 30
-};
+/// What a skin's decoded images take together at most: those past it are
+/// not drawn, as an image too large is not.
+const MAX_SKIN_BYTES: usize = crate::gfx::MAX_SET_BYTES;
 
 /// A skin with its textures uploaded.
 pub struct LoadedSkin {
