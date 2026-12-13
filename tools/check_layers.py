@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/check_layers.py [src]: no module of the vibebms crate uses an item
+"""tools/check_layers.py [src [skin_src]]: no module of the vibebms crate uses an item
 of a higher layer (LAYERS) but the uses listed in UPWARD, and no units
 use each other in a cycle but those listed in CYCLES (docs/BUILDING.md,
 "Development"; CI's test job runs it).
@@ -40,6 +40,8 @@ A count above CONDITIONS fails, and so does one below it, so the number is
 lowered when a condition goes. The lines that name a constant standing
 for one (STAND_INS: `platform::IS_WEB`, ...) are counted likewise, against
 STOOD_IN, so that a condition does not come back as one of them unseen.
+The skin crate's (skin_src, crates/vibebms-skin/src) are counted too, as
+one unit, `vibebms-skin`.
 """
 import functools
 import os
@@ -90,13 +92,16 @@ CYCLES = [
 # layer, the window and its loop, the in-app browser.
 CONDITIONS_AT_HOME = ["platform", "app", "browser"]
 
-# Lines of the other units ("lib": lib.rs, main.rs) with a
-# platform condition (conditions()), outside test code: a count may only go
-# down.
+# The skin crate, counted as one unit.
+SKIN = "vibebms-skin"
+
+# Lines of the other units ("lib": lib.rs, main.rs; SKIN: the skin crate)
+# with a platform condition (conditions()), outside test code: a count may
+# only go down.
 CONDITIONS = {
     "app::screenshot": 2, "audio::loudness": 1, "config": 1, "ctx": 11, "gfx": 12, "gfx::video": 5, "i18n": 3,
     "input": 13, "integrations": 28, "ir": 5, "lib": 1, "library": 12, "library::replay": 2, "net": 1,
-    "net::links": 5, "paths": 2, "scene": 40, "update": 12,
+    "net::links": 5, "paths": 2, "scene": 40, "update": 12, SKIN: 2,
 }
 
 # What names a platform in a cfg (as patterns): the target's predicates, and
@@ -494,8 +499,9 @@ def condition_problems(found, listed, what="lines with a platform condition", ta
     for mod in sorted(set(found) | set(listed)):
         n, most = len(found.get(mod, [])), listed.get(mod, 0)
         if n > most:
+            where = "the app's platform/, passed in" if mod == SKIN else "platform/"
             bad.append("%s: %d %s, more than the %d %s allows in tools/check_layers.py: put the difference "
-                       "behind platform/ (%s)" % (mod, n, what, most, table, " ".join(found[mod])))
+                       "behind %s (%s)" % (mod, n, what, most, table, where, " ".join(found[mod])))
         elif n < most:
             bad.append("%s: %d %s, fewer than the %d %s allows: lower it in tools/check_layers.py"
                        % (mod, n, what, most, table))
@@ -579,6 +585,7 @@ def cycle_problems(found, listed):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "crates", "vibebms", "src")
+    skin_src = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "crates", "vibebms-skin", "src")
     modules, found, odd = uses(src)
     bad = odd + ["%s: no layer (add it to LAYERS in tools/check_layers.py)" % (m or "lib")
                  for m in sorted(modules) if layer_of(m) is None]
@@ -602,6 +609,10 @@ def main():
         bad.append("%s: its platform groups (`let groups = [...]`) not found: change groups() in "
                    "tools/check_layers.py" % build_rs)
     conds = conditions(src, TARGET_CFGS + [re.escape(g) for g in named])
+    skin = [SKIN + "/" + at for ats in conditions(skin_src, TARGET_CFGS + [re.escape(g) for g in named]).values()
+            for at in ats]
+    if skin:
+        conds[SKIN] = skin
     bad += condition_problems(conds, CONDITIONS)
     stood = stand_ins(src)
     bad += condition_problems(stood, STOOD_IN, "lines with %s" % " or ".join(STAND_INS), "STOOD_IN")
