@@ -943,6 +943,70 @@ class Pins(unittest.TestCase):
                     self.assert_pinned(what, job)
 
 
+class Caches(unittest.TestCase):
+    """Any job of a run of the default branch can save a cache entry under any key: there, the jobs that make the
+    release's files restore none of their own (they look their entries up and save them when they are missing), and
+    the jobs that hold a key use no cache at all. What the release jobs still restore is checked before use (apt's
+    packages, the CJK fonts)."""
+
+    MAIN = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    CHECKED = ("apt-", "noto-cjk-")
+
+    def action(self, uses):
+        return (WORKFLOW.parent.parent.parent / uses / "action.yml").read_text().splitlines()
+
+    def cached(self, lines):
+        """The lines of each actions/cache step in `lines` (its `if:` and its `with:`), and of the local actions
+        they use."""
+        for i, line in enumerate(lines):
+            m = re.fullmatch(r"(\s*)(?:- )?uses: (\S+).*", line)
+            if not m:
+                continue
+            if m.group(2).startswith("./"):
+                yield from self.cached(self.action(m.group(2)))
+            elif m.group(2).startswith("actions/cache@"):
+                first = line.lstrip().startswith("- ")
+                at = indent(line) if first else indent(line) - 2
+                end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() and (
+                    indent(lines[j]) < at or (indent(lines[j]) == at and lines[j].lstrip().startswith(("- ", "#"))))),
+                    len(lines))
+                yield [l.strip().removeprefix("- ") for l in lines[i - (not first):end] if l.strip()]
+
+    def test_rust_setup_restores_nothing_for_a_release_build_on_the_default_branch(self):
+        lines = self.action("./.github/actions/rust-setup")
+        text = "\n".join(lines)
+        # (on unless a job says otherwise)
+        self.assertRegex(text, r'\n  release:\n    description: >-\n(      .*\n)+    default: "true"\n')
+        self.assertIn(f"lookup-only: ${{{{ inputs.release == 'true' && {self.MAIN} }}}}", text)
+        # only the checks say otherwise
+        jobs = [job for job in Outputs.jobs(self) if '          release: "false"' in expand(job_lines(job))]
+        self.assertEqual(jobs, ["test", "cross-check"])
+
+    def test_the_release_jobs_restore_only_what_is_checked(self):
+        for job in Outputs.jobs(self):
+            for block in self.cached(expand(job_lines(job))):
+                key = next(l for l in block if l.startswith("key: "))[5:]
+                if not key.startswith(self.CHECKED):
+                    self.assertIn(f"lookup-only: ${{{{ {self.MAIN} }}}}", block, f"{job}: {key}")
+
+    def test_the_jobs_that_hold_keys_use_no_cache(self):
+        for job in ("sign-update", "android-sign", "fdroid", "pages", "nightly"):
+            lines = expand(job_lines(job))
+            # (android-sign's tools are those that sign: not the APK's build, which has a cache)
+            cached = [b for b in self.cached(lines) if "if: inputs.tools == 'apk'" not in b]
+            self.assertEqual(cached, [], job)
+            self.assertFalse([l for l in lines if "rust-setup" in l or "rust-build" in l], job)
+        self.assertIn("          tools: sign", job_lines("android-sign"))
+        self.assertNotIn("cache:", "\n".join(self.action("./.github/actions/android-setup")))
+
+    def test_what_pip_installs_is_pinned_by_hash(self):
+        installs = [l.strip() for l in LINES if re.search(r'pip"? install', l)]
+        self.assertTrue(installs)
+        for line in installs:
+            self.assertRegex(line, r" --require-hashes .*-r \S+\.txt$", line)
+        self.assertIn("-r tools/pillow.txt", step("built-in skins up to date"))
+
+
 class FDroid(unittest.TestCase):
     """The fdroid job: after the release and the site, on the APK android-sign signed, and the nightly
     job without any of it."""

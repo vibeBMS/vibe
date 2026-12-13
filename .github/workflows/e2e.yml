@@ -43,6 +43,7 @@ jobs:
         with:
           cache-key: e2e
           stamp: "false"
+          release: "false"
       - run: cargo build --release -p vibebms-core --example e2e_play
       - name: cases
         run: python3 tools/e2e/beatoraja/gen.py --check --cases "$RUNNER_TEMP/cases"
@@ -92,6 +93,7 @@ jobs:
         with:
           cache-key: e2e-render
           stamp: "false"
+          release: "false"
       # a debug build without debug info: quick to build, fast enough to show
       # four scenes
       - run: cargo build -p vibebms

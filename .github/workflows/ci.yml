@@ -28,8 +28,9 @@ concurrency:
 # run number give the same bytes, which tools/reproduce.sh and the
 # Reproducible builds workflow check. It also gives nightlies thin LTO over 16
 # codegen units instead of the release profile's fat LTO in one unit:
-# dependencies come from the cache, but fat LTO re-optimises the whole program
-# single-threaded on every build (most of each build job's minutes); thin LTO
+# dependencies come from the cache (except on the default branch, whose builds
+# restore none: rust-setup's `release`), but fat LTO re-optimises the whole
+# program single-threaded on every build (most of each build job's minutes); thin LTO
 # is a few times faster to link and costs a few percent at run time. A stable
 # release keeps the profile's.
 env:
@@ -148,6 +149,7 @@ jobs:
         with:
           components: rustfmt, clippy
           stamp: "false"
+          release: "false"
       # the built-in skins committed are what their generator makes, with
       # the Pillow (its FreeType) and the Inter faces they were made with:
       # another Inter version moves every glyph
@@ -158,7 +160,7 @@ jobs:
           echo "d1ca9cc3e26c347bd31977d4693bf6c371ee6b81a711e092923c8160c02e88ce  $RUNNER_TEMP/$deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/$deb" "$RUNNER_TEMP/inter"
           python3 -m venv "$RUNNER_TEMP/skins"
-          "$RUNNER_TEMP/skins/bin/pip" install -q pillow==12.3.0
+          "$RUNNER_TEMP/skins/bin/pip" install -q --require-hashes --only-binary :all: -r tools/pillow.txt
           "$RUNNER_TEMP/skins/bin/python" tools/gen_default_skins.py --check \
             --fonts "$RUNNER_TEMP/inter/usr/share/fonts/opentype/inter"
       # the checks the Toolchain pins workflow makes of what it found, which
@@ -188,6 +190,7 @@ jobs:
           components: clippy
           cache-key: cross-check-${{ needs.pins.outputs.key-android }}
           stamp: "false"
+          release: "false"
       # THIRD_PARTY_LICENSES.md is what Cargo.lock gives: a crate that comes
       # or goes, or a new licence text, waits for it to be made again
       # (cargo-about, pinned in the script by version and hash). Here, off
@@ -311,11 +314,14 @@ jobs:
           fi
       # the runtime alone (about 430 MB from Flathub; the packaging needs
       # neither it nor the SDK, the check runs in it), installed for the user
-      # by the first run with this runtime
+      # by the first run with this runtime. On the default branch it is not
+      # restored (the check runs it before the bundle's SHA-256 is taken),
+      # as rust-setup restores nothing there for a release build
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/flatpak
           key: flatpak-platform-${{ runner.arch }}-${{ env.RUNTIME }}
+          lookup-only: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # a failed Flatpak fails the job (after the executable's upload; the Rust
       # cache is saved all the same, CACHE_ON_FAILURE), so nothing is released
       # or published
