@@ -145,11 +145,12 @@ impl Loader<'_> {
             "#INCLUDE" => {
                 if self.depth < 8 {
                     let p = self.path(s1);
-                    if let Some(b) = self.includes.read(&p) {
+                    let linked_out = crate::load::linked_out(&p, &self.root);
+                    if let Some(b) = (!linked_out).then(|| self.includes.read(&p)).flatten() {
                         self.depth += 1;
                         self.lines(&p, &vibebms_core::encoding::decode_text(&b));
                         self.depth -= 1;
-                    } else if !self.includes.over && !p.as_os_str().is_empty() {
+                    } else if !self.includes.over && !p.as_os_str().is_empty() && !linked_out {
                         report("include-missing", || {
                             format!("{s1:?} is not there or cannot be read")
                         });
@@ -833,6 +834,7 @@ impl Loader<'_> {
         let Line { cmd, f, v, .. } = l;
         match cmd {
             c if c.starts_with("#DST_") => {
+                self.unread = self.cur.is_none();
                 if self.cur.is_none() && !self.after_src {
                     report("dst-without-src", || {
                         format!("{c} has no object before it: nothing is drawn")
@@ -871,17 +873,57 @@ impl Loader<'_> {
             // ...): its #DST lines must not move the object before it
             c if c.starts_with("#SRC_") => {
                 log::debug!("lr2 skin: {c} is not supported");
-                report("lr2-unsupported-command", || format!("{c} is not drawn"));
+                self.unread = true;
+                note_unread(c, "is not drawn");
                 self.cur = None
             }
             c => {
                 log::debug!("lr2 skin: {c} is not supported");
+                self.unread = true;
                 // (a header's end marks nothing)
                 if c != "#ENDOFHEADER" {
-                    report("lr2-unsupported-command", || format!("{c} is not read"));
+                    note_unread(c, "is not read");
                 }
             }
         }
+    }
+}
+
+/// Commands of LR2 skins that vibeBMS reads nothing of (their `#DST_`
+/// lines with them): what they set is the game's own, or not drawn.
+pub(crate) const LR2_IGNORED: &[&str] = &[
+    "#FONT",
+    "#LOADSTART",
+    "#LOADEND",
+    "#SKIP",
+    "#FLIPSIDE",
+    "#FLIPRESULT",
+    "#DISABLEFLIP",
+    "#SCRATCHSIDE",
+    "#HELPFILE",
+    "#RELOADBANNER",
+    "#SRC_BAR_FLASH",
+    "#SRC_BAR_RANK",
+    "#SRC_BAR_RIVAL",
+    "#SRC_README",
+    "#SRC_MOUSECURSOR",
+    "#SRC_AUTO_NOTE",
+    "#SRC_AUTO_MINE",
+    "#SRC_AUTO_LN_START",
+    "#SRC_AUTO_LN_END",
+    "#SRC_AUTO_LN_BODY",
+];
+
+/// Say that command `c` is not read: an LR2 command vibeBMS leaves out
+/// (an info), or a name LR2 does not have (a warning: a typo?).
+fn note_unread(c: &str, what: &str) {
+    match LR2_IGNORED.contains(&c) {
+        true => report("lr2-ignored-command", || {
+            format!("{c} {what}: vibeBMS leaves it out")
+        }),
+        false => report("lr2-unsupported-command", || {
+            format!("{c} {what}: no LR2 command vibeBMS knows (a typo?)")
+        }),
     }
 }
 

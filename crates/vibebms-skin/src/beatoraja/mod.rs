@@ -115,6 +115,9 @@ fn preprocess(v: Value, en: &HashSet<i64>, files: &mut Files, dir: &Path, depth:
                 });
             }
             let inc = p.as_ref().and_then(|p| {
+                if crate::load::linked_out(p, &files.home.root) {
+                    return None;
+                }
                 let over = files.includes.over;
                 let read = files.includes.read(p);
                 if read.is_none() && !over && !files.includes.over {
@@ -272,7 +275,7 @@ fn header_of(
     let key = (path.to_path_buf(), fs::stamp(path));
     let cached = |c: &mut Option<Cache>| c.get_or_insert_default().get(&key).cloned();
     // (a check runs the skin again: what it finds is said as it runs)
-    let check = crate::findings::active();
+    let check = crate::findings::reading_fresh();
     if let Some(h) = (CACHE.lock().ok().as_deref_mut().and_then(cached)).filter(|_| !check) {
         return Ok(h);
     }

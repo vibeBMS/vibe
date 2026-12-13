@@ -269,17 +269,32 @@ the file says:
 
 ```
 vibebms skin check <file|dir>... [--json] [--skins-root <dir>] [--option <name>=<choice>]...
-                   [--each-option | --all-options[=<max>] | --defaults] [--deny warnings] [--quiet] [--no-decode]
+                   [--each-option | --all-options[=<max>] | --defaults] [--max-loads <n>]
+                   [--time-limit <seconds>] [--total-time-limit <seconds>]
+                   [--deny warnings] [--quiet] [--no-decode] [--] <file|dir>...
 ```
 
 - **Files**: `.lr2skin`, `.csv`, `.json` and `.luaskin` files; a folder is each of those below it, but for JSON
-  files that say no `type` (the parts a skin includes). A built-in skin is named `<builtin>/skins/default/...`.
-- **Skins folder**: what a skin may read is in its skins folder: the game's, for a skin in it, else the skin's
-  ancestor named `skins`, else its own folder (`--skins-root` names it).
+  files that say no `type` (the parts a skin includes), looked for as deep as the game's skin list looks (and a
+  little deeper); folders that are links are not walked into. A built-in skin is named
+  `<builtin>/skins/default/...`. What follows `--` is files and folders, even when it starts with `--`.
+- **Skins folder**: what a skin may read is in its skins folder, which the report names (`skins folder:` in the
+  text, `skins_root` in JSON). It is `--skins-root` when given; else the game's, for a skin in it; else, for a
+  built-in skin, its own folder, as the game reads it; else the skin's ancestor `LR2files/Theme` (where
+  `LR2files\Theme\<theme>\...` paths are read from), else its nearest ancestor named `skins` or `skin`; else, for an
+  LR2 skin that names `LR2files\Theme\<theme>\` files, the folder above its ancestor `<theme>`; else the folder named
+  on the command line (or the folder above it, when that folder is itself a skin's); else the skin's own folder.
+  An included file that is a link to outside the skins folder (and outside the skin's own folder in it, which may
+  itself be a link) is not read, in the game as in the check.
 - **Options**: the skin is loaded with its defaults and again with each choice of each custom option, the others at
   their defaults (`--each-option`). `--all-options` loads every combination when there are at most `<max>` (256
   unless given), else each choice, and says so (`sweep-capped`); `--defaults` loads the defaults only. An option
-  given with `--option` keeps its choice. A finding seen only with some choices lists them.
+  given with `--option` keeps its choice; an option or choice the skin does not declare is a wrong command line. A
+  finding seen only with some choices lists them.
+- **Limits**: a file is loaded at most `--max-loads` times (256), the defaults first (`sweep-capped` says what was
+  left out). Its loads may take `--time-limit` seconds (60) between them; the option sets left when that is spent are
+  not loaded (`check-time-limit`). The whole check may take `--total-time-limit` seconds (600); files left when that
+  is spent are not checked, and the check exits 2.
 - **Scripts**: a Lua skin's scripts run as it loads and for frames at 0, 1 and 5 seconds of a still scene (timers
   off but the scene's own, options off, no numbers or texts), under the game's time and memory limits.
 - **Images** are measured and decoded as the game decodes them (`--no-decode`: measured only); videos are measured
@@ -290,31 +305,35 @@ vibebms skin check <file|dir>... [--json] [--skins-root <dir>] [--option <name>=
 machine's files only, so it does not read built-in skins (`builtin-path`) or measure videos.
 
 **Exit status**: 0 when no errors were found (warnings and infos do not count unless `--deny warnings`, which makes
-warnings fail too); 1 when there were; 2 for a wrong command line, a file or folder named that is not there, or a
-report that could not be written.
+warnings fail too); 1 when there were; 2 for a wrong command line (an argument that is not text among them), a file
+or folder named that is not there, nothing to check (folders with no skin files say so), files left unchecked by
+`--total-time-limit`, or a report that could not be written.
 
-**Text**: one line a finding, `file:line: severity[code]: where: message`, the options it was seen with below, then a
-line of counts. `--quiet` leaves infos out.
+**Text**: a `skins folder:` line wherever the skins folder changes, one line a finding,
+`file:line: severity[code]: where: message`, the option sets it was seen with below (`; ` between them), then a line
+of counts. `--quiet` leaves infos out. Control characters in names and messages are written escaped (`\n`,
+`\u{1b}`).
 
 **JSON** (`--json`): one document.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "files": [
     {
       "file": "skins/mine/play7.lr2skin",
+      "skins_root": "skins",
       "kind": "play7",
       "type": 0,
       "findings": [
         {
           "severity": "warning",
           "code": "lr2-unsupported-command",
-          "message": "#FOO is not read",
+          "message": "#FOO is not read: no LR2 command vibeBMS knows (a typo?)",
           "file": "skins/mine/play7.lr2skin",
           "line": 6,
           "at": null,
-          "options": [{ "name": "Lane", "choice": "B" }]
+          "options": [[{ "name": "Lane", "choice": "B" }], [{ "name": "Lane", "choice": "C" }]]
         }
       ]
     }
@@ -325,11 +344,12 @@ line of counts. `--quiet` leaves infos out.
 }
 ```
 
-`kind` and `type` are the skin's type (name and id; `null` when the file says none), a finding's `file` is the file it
-is in (an included file's own), `line` its line (`null` where it has none), `at` the object or destination it is
-about (`object 3 (image)`, `destination[5]`), and `options` the custom option choices it was seen with (empty: with
-the defaults). The codes are stable; a new version of the document adds fields, `version` changes when one changes
-meaning.
+`skins_root` is the skins folder the file was read with, `kind` and `type` the skin's type (name and id; `null` when
+the file says none). A finding's `file` is the file it is in (an included file's own), `line` its line (`null` where
+it has none), `at` the object or destination it is about (`object 3 (image)`, `destination[5]`), and `options` the
+option sets it was seen with, each a list of custom option choices (empty: with the defaults only). The codes are
+stable; a new version of the document adds fields, `version` changes when one changes meaning (version 2: `options`
+became a list of sets).
 
 **Codes**: errors are what the game does not show (or refuses to read); warnings, what it shows otherwise than the
 skin says; infos, what is good to know.
@@ -357,8 +377,9 @@ skin says; infos, what is good to know.
 | `include-missing` | error | an included file that is not there or cannot be read |
 | `include-limit` | error | more included than a load may read (16 MiB in all, 8 levels deep) |
 | `frame-limit` | error | more animation frames than a skin may have |
-| `lr2-unsupported-command` | warning | a command vibeBMS does not read |
-| `lr2-bar-graph-type` | warning | a #SRC_BAR_GRAPH type that is not drawn |
+| `lr2-unsupported-command` | warning | a command that is no LR2 command vibeBMS knows (a typo?) |
+| `lr2-ignored-command` | info | an LR2 command vibeBMS leaves out (`#FONT`, `#LOADSTART`, `#FLIPSIDE`, `#SRC_README`, ...) |
+| `lr2-bar-graph-type` | info | a #SRC_BAR_GRAPH type that is not drawn (type 1, the DJ levels) |
 | `lr2-if-not-number` | warning | an #IF condition that is no number, so false |
 | `lr2-unclosed-if` | warning | an #IF without its #ENDIF |
 | `field-not-number` | warning | a number field with other characters, which are dropped |
@@ -375,8 +396,10 @@ skin says; infos, what is good to know.
 | `lua-custom-event` | warning | a custom event's action that fails |
 | `dst-offscreen` | warning | an object that is outside the screen at every key |
 | `dst-zero-size` | info | an object of no width or height at every key |
-| `src-outside-image` | warning | a source rectangle reaching outside its image |
+| `src-outside-image` | warning | a source rectangle wholly outside its image: nothing of it is drawn |
+| `src-past-image-edge` | info | a source rectangle reaching past its image's edge |
 | `src-grid-uneven` | info | a source grid whose cells are not whole pixels |
 | `option-undeclared` | warning | a custom option (900-999) the skin does not declare: always off |
 | `blend-unknown` | info | a blend mode with no meaning, drawn as alpha |
-| `sweep-capped` | info | more option combinations than --all-options checks: each choice checked instead |
+| `sweep-capped` | info | more option sets than a check loads (`--max-loads`): each choice, or the first ones, loaded |
+| `check-time-limit` | info | the file's loads took the time a check gives it (`--time-limit`): the option sets left are not loaded |

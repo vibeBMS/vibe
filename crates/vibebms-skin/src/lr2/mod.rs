@@ -18,6 +18,8 @@
 //! Not yet: `#LOADSTART` / `#LOADEND`.
 
 mod commands;
+#[cfg(test)]
+pub(crate) use commands::LR2_IGNORED;
 
 use super::graph::*;
 use super::images::*;
@@ -46,12 +48,40 @@ fn ints(f: &[&str]) -> [i64; 22] {
     v
 }
 
-/// Say which number fields of a `#SRC_` / `#DST_` line hold more than a
-/// number (`ints` drops the rest: `1.5` is read as 15). A colour
-/// (`00ff00`) is no number field.
-fn note_odd_fields(f: &[&str]) {
-    for (i, s) in f.iter().enumerate().skip(1).take(21) {
+/// The last number field a `#SRC_` / `#DST_` command reads (a `#DST_`
+/// line's offsets past it are read as their digits).
+fn fields_read(cmd: &str) -> usize {
+    match cmd {
+        c if c.starts_with("#DST_") => 20,
+        "#SRC_NOTECHART_1P" | "#SRC_NOTECHART" => 19,
+        "#SRC_SLIDER_REFNUMBER" | "#SRC_TIMING_1P" | "#SRC_TIMINGCHART_1P" => 16,
+        "#SRC_ONMOUSE" => 15,
+        "#SRC_BUTTON" | "#SRC_BARGRAPH_REFNUMBER" | "#SRC_GAUGECHART_1P" | "#SRC_GAUGECHART" => 14,
+        "#SRC_NUMBER"
+        | "#SRC_NOWCOMBO_1P"
+        | "#SRC_NOWCOMBO_2P"
+        | "#SRC_NOWCOMBO_3P"
+        | "#SRC_SLIDER"
+        | "#SRC_GROOVEGAUGE"
+        | "#SRC_GROOVEGAUGE_EX"
+        | "#SRC_BAR_LEVEL" => 13,
+        "#SRC_BARGRAPH" | "#SRC_HIDDEN" | "#SRC_LIFT" => 12,
+        "#SRC_NOWJUDGE_1P" | "#SRC_NOWJUDGE_2P" | "#SRC_NOWJUDGE_3P" => 11,
+        "#SRC_TEXT" | "#SRC_IMAGESET" | "#SRC_BAR_TITLE" | "#SRC_BPMCHART" => 4,
+        _ => 10,
+    }
+}
+
+/// Say which number fields of a `#SRC_` / `#DST_` line (`cmd`) hold more
+/// than a number (`ints` drops the rest: `1.5` is read as 15), up to the
+/// last the command reads or a `//` comment. A colour (`00ff00`) is no
+/// number field.
+fn note_odd_fields(cmd: &str, f: &[&str]) {
+    for (i, s) in f.iter().enumerate().skip(1).take(fields_read(cmd)) {
         let t = s.trim();
+        if t.starts_with("//") {
+            break;
+        }
         let number = |c: char| c.is_ascii_digit() || matches!(c, '-' | '!' | '+');
         let colour = matches!(t.len(), 6 | 8) && t.chars().all(|c| c.is_ascii_hexdigit());
         if !t.chars().any(|c| c.is_ascii_digit())
@@ -231,6 +261,9 @@ struct Loader<'a> {
     /// (checks: the `#DST_` lines of a `#SRC_` that made nothing are not
     /// said to have none).
     after_src: bool,
+    /// The line just read was not (a command vibeBMS does not read, or a
+    /// `#DST_` line with no object).
+    unread: bool,
 }
 
 /// The ids of custom options (`#CUSTOMOPTION`, beatoraja `property`).
@@ -429,9 +462,6 @@ impl Loader<'_> {
         let line = line.replace('"', "");
         let f: Vec<&str> = line.split(',').collect();
         let cmd = f[0].trim().to_ascii_uppercase();
-        if findings::active() && (cmd.starts_with("#SRC_") || cmd.starts_with("#DST_")) {
-            note_odd_fields(&f);
-        }
         // LR2 decides each #IF level by its own condition: the innermost
         // level says whether a line is read, even inside a level skipped
         let skipping = self.conds.last().is_some_and(|c| c.skip);
@@ -465,12 +495,17 @@ impl Loader<'_> {
                 // the #DST lines after it belong to what it made: one that
                 // made nothing has said so
                 self.after_src |= cmd.starts_with("#SRC_");
+                self.unread = false;
                 self.command(Line {
                     cmd,
                     f: &f,
                     v: ints(&f),
                     s1: f.get(1).map_or("", |s| s.trim()),
-                })
+                });
+                let numbers = cmd.starts_with("#SRC_") || cmd.starts_with("#DST_");
+                if numbers && !self.unread && findings::active() {
+                    note_odd_fields(cmd, &f);
+                }
             }
         }
     }
@@ -528,6 +563,7 @@ pub fn load_with(
         includes: Includes::new(),
         conds: Vec::new(),
         after_src: false,
+        unread: false,
     };
     l.lines(path, &text);
     if !l.conds.is_empty() {

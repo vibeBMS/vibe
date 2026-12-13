@@ -74,7 +74,7 @@ static HEADERS: std::sync::Mutex<Option<Headers>> = std::sync::Mutex::new(None);
 
 fn header_read(path: &std::path::Path) -> Option<Option<(SkinType, String)>> {
     // a check reads the file again: what it finds is said as it is read
-    if findings::active() {
+    if findings::reading_fresh() {
         return None;
     }
     let key = (path.to_path_buf(), crate::fs::stamp(path));

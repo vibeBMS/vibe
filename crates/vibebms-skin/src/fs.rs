@@ -104,10 +104,27 @@ pub fn is_dir(p: &Path) -> bool {
     files().is_dir(p)
 }
 
-/// A file is there: [`is_file`], or a built-in file (which the game's
-/// file system reads but does not list).
+/// `p`, below `root` by its path, is outside it once links are followed:
+/// outside the skins folder and the skin's own folder in it (which may
+/// be a link to where the skin is kept). Files the machine's file system
+/// does not have, built-in ones or those in archives, are not.
+pub fn links_outside(p: &Path, root: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(file), Some(real_root)) = (real(p), real(root)) else {
+        return false;
+    };
+    let rel = p.strip_prefix(root).ok();
+    let skin_dir = (rel.filter(|r| r.components().count() > 1))
+        .and_then(|r| r.components().next())
+        .and_then(|c| real(&root.join(c)));
+    !(file.starts_with(real_root) || skin_dir.is_some_and(|d| file.starts_with(d)))
+}
+
+/// A file is there: [`is_file`], or one the file system reads but does
+/// not list (a built-in file, one in a `.dxa` or a song's archive).
 pub fn is_there(p: &Path) -> bool {
-    is_file(p) || (p.starts_with(BUILTIN) && read_head(p, 1).is_ok())
+    // (a device or a pipe on the machine is not read: it may not end)
+    is_file(p) || (std::fs::metadata(p).is_err() && read_head(p, 1).is_ok())
 }
 
 /// [`Files::stamp`].

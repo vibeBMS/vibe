@@ -156,15 +156,34 @@ fn source(skin: &Skin, src: &Src, size: &dyn Fn(&Path) -> Option<(u32, u32)>) {
     }
     if let Some((iw, ih)) = size(p) {
         let (iw, ih) = (iw as f32, ih as f32);
+        let name = || {
+            p.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let upright = |[x, y, w, h]: [f32; 4]| {
+            let (x, w) = if w < 0.0 { (x + w, -w) } else { (x, w) };
+            let (y, h) = if h < 0.0 { (y + h, -h) } else { (y, h) };
+            [x, y, w, h]
+        };
+        let frames = || src.frames.iter().map(|f| (*f, upright(*f)));
+        let wholly =
+            frames().find(|(_, [x, y, w, h])| *x >= iw || *y >= ih || x + w <= 0.0 || y + h <= 0.0);
         // (half a pixel: a grid's rounding)
-        let out = src
-            .frames
-            .iter()
-            .find(|[x, y, w, h]| *x < -0.5 || *y < -0.5 || x + w > iw + 0.5 || y + h > ih + 0.5);
-        if let Some([x, y, w, h]) = out {
+        let past = frames().find(|(_, [x, y, w, h])| {
+            *x < -0.5 || *y < -0.5 || x + w > iw + 0.5 || y + h > ih + 0.5
+        });
+        if let Some(([x, y, w, h], _)) = wholly {
             report("src-outside-image", || {
-                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                format!("({x}, {y}, {w}, {h}) reaches outside {name} ({iw}x{ih})")
+                format!("({x}, {y}, {w}, {h}) is outside {} ({iw}x{ih})", name())
+            });
+        } else if let Some(([x, y, w, h], _)) = past {
+            report("src-past-image-edge", || {
+                format!(
+                    "({x}, {y}, {w}, {h}) reaches past the edge of {} ({iw}x{ih})",
+                    name()
+                )
             });
         }
     }

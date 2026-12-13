@@ -20,6 +20,7 @@ use crate::{fs, Kind, Skin, SkinFormat, SkinState, SkinType, UserSettings};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Which choices of a skin's custom options are loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,20 +34,28 @@ pub enum Sweep {
     All { max: usize },
 }
 
-/// The combinations `--all-options` checks at most by default.
+/// The loads of a skin a check makes at most by default (option sets,
+/// the defaults first): `--all-options` combinations, or each choice.
 pub const ALL_MAX: usize = 256;
+
+/// The time a check gives a skin file by default, all its loads.
+pub const FILE_TIME: Duration = Duration::from_secs(60);
 
 /// Decodes an image: its size, or why not.
 pub type Decode<'a> = &'a dyn Fn(&Path) -> Result<(u32, u32), String>;
 
 /// How a skin is checked.
 pub struct CheckOptions<'a> {
-    /// The skins folder (`None`: the skin's ancestor named `skins`, else
-    /// its own folder).
+    /// The skins folder (`None`: [`skins_root_of`]).
     pub skins_root: Option<PathBuf>,
     /// Custom options chosen, (name, choice): the others vary.
     pub options: Vec<(String, String)>,
     pub sweep: Sweep,
+    /// The loads made at most (`Sweep::All` over it loads each choice).
+    pub max_loads: usize,
+    /// The time the loads of the file may take: past it, the option sets
+    /// left are not loaded (said with `check-time-limit`).
+    pub time_limit: Duration,
     /// What the skin reads of the game while it is built and its scripts
     /// run.
     pub state: &'a dyn SkinState,
@@ -67,6 +76,8 @@ impl<'a> CheckOptions<'a> {
             skins_root: None,
             options: Vec::new(),
             sweep: Sweep::EachChoice,
+            max_loads: ALL_MAX,
+            time_limit: FILE_TIME,
             state,
             video_size: &|_| None,
             decode: None,
@@ -101,7 +112,11 @@ impl SkinState for Still {
 #[derive(Clone, Debug)]
 pub struct Report {
     pub file: PathBuf,
+    /// The skins folder it was checked with.
+    pub skins_root: PathBuf,
     pub kind: Option<SkinType>,
+    /// Its custom options (for the options given to be told apart).
+    pub custom_options: Vec<crate::CustomOption>,
     pub findings: Vec<Finding>,
 }
 
@@ -129,8 +144,12 @@ impl Report {
             .findings
             .iter()
             .map(|f| {
-                let options: Vec<_> = (f.options.iter())
-                    .map(|(name, choice)| serde_json::json!({"name": name, "choice": choice}))
+                let options: Vec<Vec<_>> = (f.options.iter())
+                    .map(|set| {
+                        (set.iter())
+                            .map(|(name, choice)| serde_json::json!({"name": name, "choice": choice}))
+                            .collect()
+                    })
                     .collect();
                 serde_json::json!({
                     "severity": f.severity,
@@ -145,6 +164,7 @@ impl Report {
             .collect();
         serde_json::json!({
             "file": path(&self.file),
+            "skins_root": path(&self.skins_root),
             "kind": self.kind.map(kind_name),
             "type": self.kind.map(SkinType::id),
             "findings": findings,
@@ -163,7 +183,13 @@ impl Report {
             if quiet && f.severity == Severity::Info {
                 continue;
             }
-            let file = f.file.as_deref().unwrap_or(&self.file).display();
+            let file = plain(
+                &f.file
+                    .as_deref()
+                    .unwrap_or(&self.file)
+                    .display()
+                    .to_string(),
+            );
             let place = match f.line {
                 Some(n) => format!("{file}:{n}"),
                 None => file.to_string(),
@@ -176,19 +202,46 @@ impl Report {
             };
             let at =
                 f.at.as_deref()
-                    .map(|a| format!("{a}: "))
+                    .map(|a| format!("{}: ", plain(a)))
                     .unwrap_or_default();
             let sev = f.severity.name();
-            writeln!(w, "{place}: {on}{sev}[{}]{off}: {at}{}", f.code, f.message)?;
+            let message = plain(&f.message);
+            writeln!(w, "{place}: {on}{sev}[{}]{off}: {at}{message}", f.code)?;
             if !f.options.is_empty() {
-                let o: Vec<String> = (f.options.iter())
-                    .map(|(n, c)| format!("{n} = {c}"))
+                let sets: Vec<String> = (f.options.iter())
+                    .map(|set| {
+                        let o: Vec<String> =
+                            set.iter().map(|(n, c)| format!("{n} = {c}")).collect();
+                        plain(&o.join(", "))
+                    })
                     .collect();
-                writeln!(w, "  with options: {}", o.join(", "))?;
+                writeln!(w, "  with options: {}", sets.join("; "))?;
             }
         }
         Ok(())
     }
+}
+
+/// `s` on one line, as it reads: line ends and other control characters
+/// (a terminal's escapes) written as escapes, so that what a skin says
+/// cannot pass for lines of the report.
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push(' '),
+            // (and what turns text around)
+            c if c.is_control()
+                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+            {
+                out.extend(c.escape_unicode())
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A skin type's name in a report (`play7`, `select`, …).
@@ -216,22 +269,57 @@ pub fn kind_name(k: SkinType) -> String {
     .to_string()
 }
 
-/// The skins folder of a skin file: its ancestor named `skins`, else its
-/// own folder.
-pub fn skins_root_of(path: &Path) -> PathBuf {
+/// The skins folder an ancestor of `path` is by its name: LR2's
+/// `LR2files/Theme`, else the nearest folder named `skins` (vibeBMS's) or
+/// `skin` (beatoraja's).
+pub fn named_root(path: &Path) -> Option<PathBuf> {
+    let named = |p: &Path, n: &str| p.file_name().is_some_and(|x| x.eq_ignore_ascii_case(n));
+    let mut up = path.ancestors().skip(1);
+    (up.clone())
+        .find(|a| named(a, "theme") && a.parent().is_some_and(|p| named(p, "lr2files")))
+        .or_else(|| up.find(|a| named(a, "skins") || named(a, "skin")))
+        .map(Path::to_path_buf)
+}
+
+/// The skins folder of LR2 skin file `path` by the theme its paths name
+/// (`LR2files\Theme\<theme>\...` is `<root>/<theme>/...`): the folder
+/// above its ancestor of that name.
+pub(super) fn theme_root(path: &Path) -> Option<PathBuf> {
+    if SkinFormat::of(path) != Some(SkinFormat::Lr2) {
+        return None;
+    }
+    let b = fs::read_capped(path, crate::TEXT_MAX).ok()?;
+    let text = vibebms_core::encoding::decode_text(&b).replace('\\', "/");
+    let at = text.to_ascii_lowercase().find("lr2files/theme/")?;
+    let theme = text[at + "lr2files/theme/".len()..]
+        .split(['/', ',', '\n'])
+        .next()?;
+    let theme = theme.trim();
     (path.ancestors().skip(1))
         .find(|a| {
             a.file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("skins"))
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(theme))
         })
-        .or(path.parent())
-        .unwrap_or(Path::new(""))
-        .to_path_buf()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
+/// The skins folder of a skin file, as the game's would be: a built-in
+/// skin's own folder; else [`named_root`]; else, for an LR2 skin, the
+/// folder above the theme it names; else its own folder.
+pub fn skins_root_of(path: &Path) -> PathBuf {
+    let own = || path.parent().unwrap_or(Path::new("")).to_path_buf();
+    if path.starts_with(fs::BUILTIN) {
+        return own();
+    }
+    (named_root(path))
+        .or_else(|| theme_root(path))
+        .unwrap_or_else(own)
 }
 
 /// Folders below the skins folder the game's skin list looks into
 /// ([`crate::find_skins`]).
-const LIST_DEPTH: usize = 4;
+pub(super) const LIST_DEPTH: usize = 4;
 
 /// The sides of an image over which some GPUs (WebGL2's least) draw it
 /// scaled down.
@@ -243,10 +331,20 @@ type Choices = Vec<(String, String)>;
 
 /// Check the skin file `path`.
 pub fn check_file(path: &Path, o: &CheckOptions) -> Report {
+    let report = check_loads(path, o);
+    // (the archives a skin's files came from are not held after it)
+    crate::formats::dxa::clear_cache();
+    report
+}
+
+fn check_loads(path: &Path, o: &CheckOptions) -> Report {
+    let started = web_time::Instant::now();
     let root = o.skins_root.clone().unwrap_or_else(|| skins_root_of(path));
     let mut report = Report {
         file: path.to_path_buf(),
+        skins_root: root.clone(),
         kind: None,
+        custom_options: Vec::new(),
         findings: Vec::new(),
     };
     let (readable, mut found) = findings::collect(|| {
@@ -270,11 +368,14 @@ pub fn check_file(path: &Path, o: &CheckOptions) -> Report {
         report.findings = found;
         return report;
     }
-    // what the skin list shows
+    // what the skin list shows (read again, not as an earlier listing
+    // left it: the loads after go on from this, as the game's do)
     let ((header, options), listing) = findings::collect(|| {
-        let _here = findings::here(Some(path), None, None);
-        let header = crate::header(path, &root);
-        (header, crate::custom_options(path, &root))
+        findings::fresh(|| {
+            let _here = findings::here(Some(path), None, None);
+            let header = crate::header(path, &root);
+            (header, crate::custom_options(path, &root))
+        })
     });
     let failed = listing.iter().any(|f| f.severity == Severity::Error);
     found.extend(listing);
@@ -303,21 +404,24 @@ pub fn check_file(path: &Path, o: &CheckOptions) -> Report {
         sizes.borrow_mut().insert(p.to_path_buf(), s);
         s
     };
-    let (sets, capped) = option_sets(&options, &o.options, o.sweep);
-    if capped {
-        found.push(finding_in(path, "sweep-capped", || {
-            format!(
-                "more than {} combinations of its options: each choice is checked instead",
-                match o.sweep {
-                    Sweep::All { max } => max,
-                    _ => 0,
-                }
-            )
-        }));
+    let (sets, capped) = option_sets(&options, &o.options, o.sweep, o.max_loads);
+    if let Some(why) = capped {
+        found.push(finding_in(path, "sweep-capped", || why));
     }
     let mut images = Images::default();
     let mut defaults_load = None;
-    for choices in &sets {
+    for (k, choices) in sets.iter().enumerate() {
+        // (the defaults are always loaded)
+        if k > 0 && started.elapsed() >= o.time_limit {
+            let (left, limit) = (sets.len() - k, o.time_limit.as_secs());
+            found.push(finding_in(path, "check-time-limit", || {
+                format!(
+                    "{left} of {} option sets not loaded: over the {limit} s a file may take",
+                    sets.len()
+                )
+            }));
+            break;
+        }
         let user = settings(&options, &o.options, choices);
         let (loaded, mut seen) = findings::collect(|| {
             let _here = findings::here(Some(path), None, None);
@@ -352,14 +456,16 @@ pub fn check_file(path: &Path, o: &CheckOptions) -> Report {
             if let (Ok(skin), None) = (&loaded, report.kind) {
                 report.kind = Some(skin.kind);
             }
-        }
-        for f in &mut seen {
-            f.options = choices.clone();
+        } else {
+            for f in &mut seen {
+                f.options = vec![choices.clone()];
+            }
         }
         found.extend(seen);
     }
     found.extend(images.findings(path, &|p: &Path| measure(p), o.decode));
     report.findings = merge(found);
+    report.custom_options = options;
     report
 }
 
@@ -396,13 +502,14 @@ fn listing_rules(path: &Path, root: &Path, said: bool) {
 }
 
 /// The option choices loaded: the defaults first, then those `sweep`
-/// asks for, as the choices set apart from `given`; and whether `All`
-/// was capped.
+/// asks for, as the choices set apart from `given`, at most `max` in all;
+/// and what was left out, if anything.
 fn option_sets(
     options: &[crate::CustomOption],
     given: &[(String, String)],
     sweep: Sweep,
-) -> (Vec<Choices>, bool) {
+    max: usize,
+) -> (Vec<Choices>, Option<String>) {
     let given_of = |o: &crate::CustomOption| {
         let g = given.iter().rev().find(|(n, _)| *n == o.name);
         o.chosen(g.map(|(_, c)| c.as_str()))
@@ -411,7 +518,8 @@ fn option_sets(
     let free: Vec<&crate::CustomOption> = (options.iter())
         .filter(|o| o.labels.len() > 1 && !given.iter().any(|(n, _)| *n == o.name))
         .collect();
-    let each = || {
+    let max = max.max(1);
+    let each = |why: Option<String>| {
         let mut sets = vec![Vec::new()];
         for o in &free {
             for (k, label) in o.labels.iter().enumerate() {
@@ -420,15 +528,27 @@ fn option_sets(
                 }
             }
         }
-        sets
+        if sets.len() > max {
+            let why = format!(
+                "{}{} option sets, each choice of each option: the first {max} are loaded",
+                why.map(|w| w + "; ").unwrap_or_default(),
+                sets.len()
+            );
+            sets.truncate(max);
+            return (sets, Some(why));
+        }
+        (sets, why)
     };
     match sweep {
-        Sweep::Defaults => (vec![Vec::new()], false),
-        Sweep::EachChoice => (each(), false),
-        Sweep::All { max } => {
+        Sweep::Defaults => (vec![Vec::new()], None),
+        Sweep::EachChoice => each(None),
+        Sweep::All { max: all } => {
+            let all = all.min(max);
             let n = (free.iter()).try_fold(1usize, |n, o| n.checked_mul(o.labels.len()));
-            if n.is_none_or(|n| n > max) {
-                return (each(), true);
+            if n.is_none_or(|n| n > all) {
+                return each(Some(format!(
+                    "more than {all} combinations of its options: each choice is loaded instead"
+                )));
             }
             let mut sets: Vec<Choices> = vec![Vec::new()];
             for o in &free {
@@ -448,7 +568,7 @@ fn option_sets(
             // (the defaults first: a combination that fails is told
             // from a skin that fails anyway by them)
             sets.sort_by_key(|s| !s.is_empty());
-            (sets, false)
+            (sets, None)
         }
     }
 }
@@ -647,9 +767,9 @@ fn merge(found: Vec<Finding>) -> Vec<Finding> {
                 if f.options.is_empty() || kept.options.is_empty() {
                     kept.options.clear();
                 } else {
-                    for o in f.options {
-                        if !kept.options.contains(&o) {
-                            kept.options.push(o);
+                    for set in f.options {
+                        if !kept.options.contains(&set) {
+                            kept.options.push(set);
                         }
                     }
                 }

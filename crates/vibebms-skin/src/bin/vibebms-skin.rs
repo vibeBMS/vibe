@@ -14,7 +14,19 @@ Checks skins (LR2 .lr2skin, beatoraja .json and .luaskin) as vibeBMS loads
 them, and says what it does not show, or shows otherwise than written.";
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    if vibebms_skin::TESTKIT {
+        eprintln!(
+            "vibebms-skin: built with the testkit: Lua skins have the tests' short time limits"
+        );
+    }
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect();
+    let Ok(args) = args else {
+        eprintln!("vibebms-skin: an argument is not UTF-8 text\n\n{USAGE}");
+        std::process::exit(2);
+    };
     let status = match args.first().map(String::as_str) {
         Some("check") => {
             let tools = cli::Tools {

@@ -143,12 +143,13 @@ pub const CODES: &[Code] = &[
     code(
         "lr2-unsupported-command",
         Warning,
-        "a command vibeBMS does not read",
+        "a command that is no LR2 command vibeBMS knows (a typo?)",
     ),
+    code("lr2-ignored-command", Info, "an LR2 command vibeBMS leaves out"),
     code(
         "lr2-bar-graph-type",
-        Warning,
-        "a #SRC_BAR_GRAPH type that is not drawn",
+        Info,
+        "a #SRC_BAR_GRAPH type that is not drawn (type 1, the DJ levels)",
     ),
     code(
         "lr2-if-not-number",
@@ -228,7 +229,12 @@ pub const CODES: &[Code] = &[
     code(
         "src-outside-image",
         Warning,
-        "a source rectangle reaching outside its image",
+        "a source rectangle wholly outside its image: nothing of it is drawn",
+    ),
+    code(
+        "src-past-image-edge",
+        Info,
+        "a source rectangle reaching past its image's edge",
     ),
     code(
         "src-grid-uneven",
@@ -248,7 +254,12 @@ pub const CODES: &[Code] = &[
     code(
         "sweep-capped",
         Info,
-        "more option combinations than --all-options checks: each choice checked instead",
+        "more option sets than a check loads (--max-loads): each choice, or the first ones, loaded",
+    ),
+    code(
+        "check-time-limit",
+        Info,
+        "the file's loads took the time a check gives it (--time-limit): the option sets left are not loaded",
     ),
 ];
 
@@ -269,9 +280,10 @@ pub struct Finding {
     pub line: Option<u32>,
     /// Where in the file otherwise (`destination[12]`), or what.
     pub at: Option<String>,
-    /// The custom options chosen when it was seen, as (name, choice):
-    /// empty when it was seen with the defaults.
-    pub options: Vec<(String, String)>,
+    /// The sets of custom option choices it was seen with, each the
+    /// choices (name, choice) set apart from the defaults: none when it
+    /// was seen with the defaults.
+    pub options: Vec<Vec<(String, String)>>,
 }
 
 #[derive(Default)]
@@ -280,6 +292,8 @@ struct Sink {
     file: Option<PathBuf>,
     line: Option<u32>,
     at: Option<String>,
+    /// What the caches hold is read again ([`fresh`]).
+    fresh: bool,
 }
 
 thread_local! {
@@ -303,6 +317,32 @@ pub fn collect<R>(f: impl FnOnce() -> R) -> (R, Vec<Finding>) {
     let found = SINK.with(|c| c.borrow_mut().take().map(|s| s.found).unwrap_or_default());
     drop(outer);
     (r, found)
+}
+
+/// Run `f` with the readers' caches passed by (a skin's header, read
+/// once a version of its file): what reading finds is said as it reads.
+pub fn fresh<T>(f: impl FnOnce() -> T) -> T {
+    let set = |on: bool| {
+        SINK.with(|c| {
+            if let Some(s) = c.borrow_mut().as_mut() {
+                s.fresh = on;
+            }
+        })
+    };
+    struct Off<F: Fn(bool)>(F);
+    impl<F: Fn(bool)> Drop for Off<F> {
+        fn drop(&mut self) {
+            (self.0)(false)
+        }
+    }
+    set(true);
+    let _off = Off(set);
+    f()
+}
+
+/// The caches are passed by now ([`fresh`]).
+pub fn reading_fresh() -> bool {
+    SINK.with(|c| c.borrow().as_ref().is_some_and(|s| s.fresh))
 }
 
 /// Findings are being collected on this thread.
