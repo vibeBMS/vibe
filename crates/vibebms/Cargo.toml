@@ -46,7 +46,7 @@ memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tga", "webp"] }
 web-time = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
-ehttp = { version = "0.7", features = ["streaming"] }
+ehttp = { version = "0.8", features = ["streaming"] }
 # (preserve_order: `Config::to_toml` writes the keys in their order)
 toml = { version = "1", features = ["preserve_order"] }
 flate2 = "1"
