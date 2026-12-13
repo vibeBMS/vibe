@@ -471,10 +471,15 @@ impl Skin {
             sl.body.iter().flatten().for_each(&mut mark);
             sl.level.iter().flatten().for_each(|(f, _)| mark(&f.src));
             (sl.lamp.iter().chain(&sl.my_lamp).chain(&sl.rival_lamp))
+                .chain(&sl.label)
+                .chain(&sl.trophy)
                 .flatten()
                 .for_each(|(s, _)| mark(s));
             if let Some(s) = sl.graph.as_ref().and_then(|g| g.bar.src.as_ref()) {
                 mark(s);
+            }
+            if let Some((f, _)) = &sl.count {
+                mark(&f.src);
             }
         }
         for f in &self.fonts {
