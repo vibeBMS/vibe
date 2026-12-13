@@ -79,21 +79,28 @@ pub struct Db<'a> {
 }
 
 /// A walk over one table: what a file can make it cost. A page belongs to
-/// one table and is reached once, and the rows lie in the file, so
-/// together they are no larger than it; a file that says otherwise (pages
-/// that lead back or are shared, cells that share their bytes) is not
-/// read.
+/// one table and is reached once, and a page's cells do not share their
+/// bytes, so the rows lie in the file; what they take in memory, each as
+/// a (rowid, record) and its bytes, is held to [`MEMORY_PER_BYTE`] times
+/// the file. A file that says otherwise (pages that lead back or are
+/// shared, cells that share their bytes, more rows than that) is not read.
 struct Walk {
     /// The pages come through, overflow pages too.
     seen: HashSet<u64>,
-    /// Bytes the rows to come may still take.
+    /// Bytes the rows to come may still take in memory.
     left: usize,
     /// (rowid, record) of the rows so far.
     rows: Vec<(i64, Vec<u8>)>,
 }
 
-/// What a cell takes of its page at least: its pointer, its two varints.
-const CELL: usize = 4;
+/// What the rows of a table may take in memory, per byte of the file: a
+/// row of 24 bytes or more takes no more than twice what it takes of the
+/// file (with its cell pointer and varints), and the tables read (scores,
+/// courses, the schema) have longer rows, of hashes and statements.
+const MEMORY_PER_BYTE: usize = 2;
+
+/// What a row takes in memory besides its record's bytes.
+const ROW: usize = std::mem::size_of::<(i64, Vec<u8>)>();
 
 fn be(b: &[u8]) -> u64 {
     b.iter().fold(0, |v, x| (v << 8) | *x as u64)
@@ -143,20 +150,19 @@ impl<'a> Db<'a> {
     fn walk(&self, root: u64) -> Option<Vec<(i64, Vec<u8>)>> {
         let mut w = Walk {
             seen: HashSet::new(),
-            left: self.b.len(),
+            left: self.b.len().saturating_mul(MEMORY_PER_BYTE),
             rows: Vec::new(),
         };
         self.rows(root, &mut w, 0)?;
         Some(w.rows)
     }
 
-    /// The payload of a cell of `size` bytes whose local part starts at
-    /// `p[at..]` (with its overflow pages).
-    fn payload(&self, p: &'a [u8], at: usize, size: usize, w: &mut Walk) -> Option<Vec<u8>> {
-        w.left = w.left.checked_sub(size.checked_add(CELL)?)?;
+    /// How much of a payload of `size` bytes is in its cell (the rest is
+    /// in overflow pages).
+    fn local(&self, size: usize) -> usize {
         let u = self.usable;
         let x = u - 35;
-        let local = if size <= x {
+        if size <= x {
             size
         } else {
             let m = (u - 12) * 32 / 255 - 23;
@@ -166,7 +172,15 @@ impl<'a> Db<'a> {
             } else {
                 m
             }
-        };
+        }
+    }
+
+    /// The payload of a cell of `size` bytes whose local part starts at
+    /// `p[at..]` (with its overflow pages).
+    fn payload(&self, p: &'a [u8], at: usize, size: usize, w: &mut Walk) -> Option<Vec<u8>> {
+        w.left = w.left.checked_sub(size.checked_add(ROW)?)?;
+        let u = self.usable;
+        let local = self.local(size);
         let mut out = p.get(at..at + local)?.to_vec();
         let mut next = if local < size {
             be(p.get(at + local..at + local + 4)?)
@@ -199,6 +213,8 @@ impl<'a> Db<'a> {
             return None;
         }
         let ptrs = h + if interior { 12 } else { 8 };
+        // where each of a leaf's cells lies in the page
+        let mut spans = Vec::new();
         for i in 0..cells {
             let c = be(p.get(ptrs + 2 * i..ptrs + 2 * i + 2)?) as usize;
             if interior {
@@ -206,9 +222,17 @@ impl<'a> Db<'a> {
             } else {
                 let (size, n1) = varint(p.get(c..)?)?;
                 let (rowid, n2) = varint(p.get(c + n1..)?)?;
-                let rec = self.payload(p, c + n1 + n2, usize::try_from(size).ok()?, w)?;
+                let size = usize::try_from(size).ok()?;
+                let rec = self.payload(p, c + n1 + n2, size, w)?;
+                let local = self.local(size);
+                let next = if local < size { 4 } else { 0 };
+                spans.push((c, c + n1 + n2 + local + next));
                 w.rows.push((rowid as i64, rec));
             }
+        }
+        spans.sort_unstable();
+        if spans.windows(2).any(|s| s[1].0 < s[0].1) {
+            return None;
         }
         if interior {
             self.rows(be(p.get(h + 8..h + 12)?), w, depth + 1)?;
@@ -500,6 +524,52 @@ pub(crate) mod tests {
             p[8 + 2 * i..10 + 2 * i].copy_from_slice(&cell.to_be_bytes());
         }
         assert!(Db::open(&bytes).unwrap().table("t").is_none());
+    }
+
+    /// Cells that overlap in their page (each a row of its own offset)
+    /// share their bytes as much as cells at one offset do.
+    #[test]
+    fn rows_whose_cells_overlap_are_no_table() {
+        let mut bytes = one_row();
+        let p = &mut bytes[4096..8192];
+        // 1000 cells of an empty record, one byte apart: [size 0, rowid 1]
+        p[3..5].copy_from_slice(&1000u16.to_be_bytes());
+        for i in 0..1000 {
+            let at = 2100 + i as u16;
+            p[8 + 2 * i..10 + 2 * i].copy_from_slice(&at.to_be_bytes());
+        }
+        p[2100..3101].fill(0);
+        assert!(Db::open(&bytes).unwrap().walk(2).is_none());
+        // one byte further apart (two each): the rows are the file's
+        let p = &mut bytes[4096..8192];
+        for i in 0..100 {
+            let at = 2100 + 2 * i as u16;
+            p[8 + 2 * i..10 + 2 * i].copy_from_slice(&at.to_be_bytes());
+        }
+        p[3..5].copy_from_slice(&100u16.to_be_bytes());
+        assert_eq!(Db::open(&bytes).unwrap().walk(2).unwrap().len(), 100);
+    }
+
+    /// What the rows take in memory is held to what the file holds: rows
+    /// far smaller than a row is in memory, filling the file, are more
+    /// than it may hold.
+    #[test]
+    fn rows_take_no_more_memory_than_the_file_may_give() {
+        let mut bytes = one_row();
+        let p = &mut bytes[4096..8192];
+        // 800 cells of 3 bytes: [size 1, rowid 1, a record of no values]
+        let n = 800;
+        p[3..5].copy_from_slice(&(n as u16).to_be_bytes());
+        for i in 0..n {
+            let at = 4096 - 3 * (i + 1);
+            p[8 + 2 * i..10 + 2 * i].copy_from_slice(&(at as u16).to_be_bytes());
+            p[at..at + 3].copy_from_slice(&[1, 1, 1]);
+        }
+        assert!(n * (1 + ROW) > bytes.len() * MEMORY_PER_BYTE);
+        assert!(Db::open(&bytes).unwrap().walk(2).is_none());
+        // a quarter of them fit
+        bytes[4096 + 3..4096 + 5].copy_from_slice(&((n / 4) as u16).to_be_bytes());
+        assert_eq!(Db::open(&bytes).unwrap().walk(2).unwrap().len(), n / 4);
     }
 
     #[test]
