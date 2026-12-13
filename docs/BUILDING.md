@@ -120,8 +120,9 @@ without wasm-opt, plus the CJK fonts (see Reproducible builds).
   one.
 - Built-in skins: `tools/gen_default_skins.py` draws them and writes `crates/vibebms/assets/builtin/skins/default/`.
   Edit the script and run it to make them again; CI checks with `--check` that the committed files are what it
-  makes. The committed files are made with Pillow 12.3.0 and Inter 4.0, as CI's check uses: other versions draw other
-  pixels.
+  makes. The committed files are made with Pillow 12.3.0 and Inter 4.0, as CI's check uses (Pillow from
+  `tools/pillow.txt`, by SHA-256: `pip install --require-hashes --only-binary :all: -r tools/pillow.txt`): other
+  versions draw other pixels.
 - Third-party licences: `THIRD_PARTY_LICENSES.md` has the licence texts of the crates the releases are built from
   (every target's; not the tests'), each text once with the crates under it (each with the copyright notices its own
   file has), without versions. `tools/gen_licenses.sh` makes it with cargo-about (its version and hash are pinned in the
@@ -441,7 +442,8 @@ build that has the key takes the list only with a signature that matches.
   job output. The job `sign-update` runs in the environment `update-signing`: it downloads `latest.json` as an
   artifact, checks it against that SHA-256 (with `sha256sum`, before the key is written), and runs
   `ssh-keygen -Y sign -n vibebms-update` with the key, which exists for that step only. It gives the signature's
-  SHA-256 as a job output. It runs nothing from the repository (no checkout) and no action but the artifact ones.
+  SHA-256 as a job output. It runs nothing from the repository (no checkout) and no action but the artifact ones,
+  each pinned to a commit.
   The job `verify-update`, which has no secret, then checks both files against those SHA-256s, and the signature
   with `ssh-keygen -Y verify` against `tools/update_key.pub`. The `nightly` job (and `pages`) waits for both: if
   signing or the check fails, nothing is published. The `nightly` job checks the two files against the same
@@ -518,16 +520,23 @@ matches:
   in `out/` by then. Nothing is installed in that job, and it has no secret.
 - The `fdroid` job takes the APK only when it matches `android-sign`'s output (F-Droid repository, above); its
   `fdroid.txt` and `fdroid-qr.png` are not files of the `nightly` job, which refuses them.
+- The build caches. Any job of a run of the default branch can save a cache entry under any key (a test's
+  dev-dependency, a tool an e2e job downloads), and a build that restored it would build on what it holds (the `target`
+  folder, the crates' downloaded and unpacked sources and the tools installed with Cargo, which Cargo does not check
+  again): its SHA-256 would then name what it built, and every check pass. So on the default branch the jobs that make
+  the release's files restore no cache of their own: the Rust cache (rust-setup's input `release`, on unless a job
+  says otherwise: `test`, `cross-check` and the e2e jobs), the Flatpak runtime of `build-linux-*` and the Gradle cache
+  of the APK's build are looked up and not restored; each builds from clean and saves its entry when its key has none,
+  for the pull requests and other branches, whose builds publish nothing. What they still restore is checked before
+  it is used: apt's packages (against the archive's signed lists) and the CJK fonts of the web build
+  (`tools/build_release.sh` checks each file's SHA-256). The jobs that hold a key (`android-sign`, `sign-update`,
+  `fdroid`) restore no cache at all.
 
 What it does not protect against:
 - Foreign code in the job that makes a file (a crate's build script in a build job, a Gradle plugin in `android`)
   changing that file before the job takes its SHA-256: the output then names that file.
-- The build caches. Each build job restores its Rust cache (the `target` folder and the crates' unpacked sources,
-  which Cargo does not check again) before it builds. A job of a run of the default branch can save a cache entry
-  under a build job's key, when that key is new (a change of `Cargo.lock`, the toolchain or the pins), and the build
-  job then builds from it: its SHA-256 names what it built, so every check passes. The Reproducible builds workflow
-  (started by hand) builds the release files again without any cache: a file it does not make to the same bytes
-  shows such a difference.
+- The builds of pull requests and other branches, which restore the default branch's caches: an artifact of theirs
+  (the run's page links them) may be built on an entry another job saved. Nothing of theirs is published.
 - The `fdroid` job itself. It runs the pinned fdroidserver (each of its files pinned by SHA-256, but third-party
   code, four packages built from their sources) with the F-Droid repository's key and a token that can write the
   repository's contents. Code in it could sign any index with that key, push to `fdroid-repo` and to any other

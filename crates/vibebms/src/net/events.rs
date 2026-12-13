@@ -102,11 +102,14 @@ fn listed_index(index: &str) -> bool {
         && crate::platform::http::origin(index).is_some_and(|o| o.starts_with("https://"))
 }
 
-/// Fetch a list or an index the player gave (wherever it is: their own
-/// choice): at most what [`mirror`] reads of one.
+/// Fetch a list or an index the player gave (at the address they wrote,
+/// their own choice; where its server redirects, on the internet only and
+/// not from https to http: `platform::http::Reach::given`): at most what
+/// [`mirror`] reads of one.
 fn fetch(url: &str, map: impl FnOnce(Result<Vec<u8>, String>) -> Msg + Send + 'static) -> Job<Msg> {
+    use crate::platform::http::{http_get_within, Reach};
     Job::start(|tx, _| {
-        crate::platform::http::http_get_within(url, mirror::MAX_BYTES as u64, move |r| {
+        http_get_within(url, Reach::given(url), mirror::MAX_BYTES as u64, move |r| {
             let _ = tx.send(map(r));
         })
     })

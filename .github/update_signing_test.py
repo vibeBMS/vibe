@@ -64,6 +64,11 @@ def job_lines(job):
     return LINES[at:end]
 
 
+def unpinned(line):
+    """`line` without the commit (and its version) an action it uses is pinned to: `- uses: actions/cache`."""
+    return re.sub(r"(uses: [^@\s]+)@[0-9a-f]{40}( # .*)?$", r"\1", line)
+
+
 def expand(lines):
     """`lines` with the block each alias (`key: *name`) stands for after it."""
     out = []
@@ -599,17 +604,17 @@ class Outputs(unittest.TestCase):
         at = job_at("pages")
         steps = self.block("pages", "steps")
         text = "\n".join(steps)
-        uses = [l.strip().removeprefix("- ").removeprefix("uses: ") for l in steps if "uses: " in l]
-        self.assertEqual(uses, ["actions/download-artifact@v8", "actions/upload-pages-artifact@v5",
-                                "actions/deploy-pages@v5", "actions/deploy-pages@v5"])
+        uses = [unpinned(l).strip().removeprefix("- ").removeprefix("uses: ") for l in steps if "uses: " in l]
+        self.assertEqual(uses, ["actions/download-artifact", "actions/upload-pages-artifact",
+                                "actions/deploy-pages", "actions/deploy-pages"])
         # the web job's artifact by its name, checked where it was put, and that folder uploaded
         self.assertIn("          name: vibeBMS-web\n          path: art/vibeBMS-web", text)
         self.assertIn("art/vibeBMS-web", CHECK_WEB)
         self.assertIn("          path: art/vibeBMS-web\n          name: github-pages-${{ github.run_attempt }}", text)
         # the check runs right after the download and right before the upload
-        names = [l.strip() for l in steps if re.fullmatch(r"\s+- (name|uses): .*", l)]
-        self.assertEqual(names[:3], ["- uses: actions/download-artifact@v8", "- name: check the web build",
-                                     "- uses: actions/upload-pages-artifact@v5"])
+        names = [unpinned(l).strip() for l in steps if re.fullmatch(r"\s+- (name|uses): .*", l)]
+        self.assertEqual(names[:3], ["- uses: actions/download-artifact", "- name: check the web build",
+                                     "- uses: actions/upload-pages-artifact"])
         # both tries deploy the artifact this attempt uploaded, and nothing else in the job uploads one
         self.assertEqual(re.findall(r"artifact_name: (.*)", text), ["github-pages-${{ github.run_attempt }}"] * 2)
         self.assertNotIn("upload-artifact", text)
@@ -887,6 +892,121 @@ class Nightly(ManifestJob):
         self.assertNotIn("published", r.outputs)
 
 
+class Pins(unittest.TestCase):
+    """Every action the workflows and the composite actions use is pinned to a commit, with its version in a
+    comment, which Dependabot moves (with its cooldown): a tag moved in an action's repository runs nothing new
+    here. Above all in the jobs that hold a key or a token that can write (sign-update, android-sign, fdroid,
+    pages, nightly), where an action could read the key from the runner."""
+
+    def uses(self, lines):
+        """What each step of `lines` uses, but local actions (whose own steps are read in their files)."""
+        for line in lines:
+            m = re.fullmatch(r"\s*(?:- )?uses: (.*)", line)
+            if m:
+                yield m.group(1)
+
+    def files(self):
+        here = WORKFLOW.parent.parent
+        return sorted(here.glob("workflows/*.yml")) + sorted(here.glob("actions/*/action.yml"))
+
+    def assert_pinned(self, what, where):
+        m = re.fullmatch(r"([\w.-]+/[\w.-]+)(/[\w./-]+)?@([0-9a-f]{40})(?: # (.*))?", what)
+        self.assertTrue(m, f"{where}: {what} is not pinned to a commit")
+        if m.group(1).startswith("actions/"):
+            self.assertRegex(m.group(4) or "", r"^v\d+\.\d+\.\d+$", f"{where}: {what} names no version")
+        return m.group(1), m.group(3), m.group(4)
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        pins = {}
+        for f in self.files():
+            for what in self.uses(f.read_text().splitlines()):
+                if not what.startswith("./"):
+                    repo, commit, version = self.assert_pinned(what, f.name)
+                    # (an action is at one commit wherever it is used)
+                    self.assertEqual(pins.setdefault(repo, (commit, version)), (commit, version), f"{f.name}: {what}")
+        self.assertIn("actions/checkout", pins)
+
+    def test_the_jobs_that_hold_keys_run_pinned_actions(self):
+        here = WORKFLOW.parent.parent.parent
+        held = set()
+        for job in Outputs.jobs(self):
+            text = "\n".join(l for l in expand(job_lines(job)) if not l.lstrip().startswith("#"))
+            if "secrets." in text or "environment:" in text or re.search(r"^      [\w-]+: write$", text, re.M):
+                held.add(job)
+        self.assertLessEqual({"sign-update", "android-sign", "fdroid", "pages", "nightly"}, held)
+        for job in held:
+            steps = list(self.uses(expand(job_lines(job))))
+            for what in steps:
+                if what.startswith("./"):
+                    steps += self.uses((here / what / "action.yml").read_text().splitlines())
+                else:
+                    self.assert_pinned(what, job)
+
+
+class Caches(unittest.TestCase):
+    """Any job of a run of the default branch can save a cache entry under any key: there, the jobs that make the
+    release's files restore none of their own (they look their entries up and save them when they are missing), and
+    the jobs that hold a key use no cache at all. What the release jobs still restore is checked before use (apt's
+    packages, the CJK fonts)."""
+
+    MAIN = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    CHECKED = ("apt-", "noto-cjk-")
+
+    def action(self, uses):
+        return (WORKFLOW.parent.parent.parent / uses / "action.yml").read_text().splitlines()
+
+    def cached(self, lines):
+        """The lines of each actions/cache step in `lines` (its `if:` and its `with:`), and of the local actions
+        they use."""
+        for i, line in enumerate(lines):
+            m = re.fullmatch(r"(\s*)(?:- )?uses: (\S+).*", line)
+            if not m:
+                continue
+            if m.group(2).startswith("./"):
+                yield from self.cached(self.action(m.group(2)))
+            elif m.group(2).startswith("actions/cache@"):
+                first = line.lstrip().startswith("- ")
+                at = indent(line) if first else indent(line) - 2
+                end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() and (
+                    indent(lines[j]) < at or (indent(lines[j]) == at and lines[j].lstrip().startswith(("- ", "#"))))),
+                    len(lines))
+                yield [l.strip().removeprefix("- ") for l in lines[i - (not first):end] if l.strip()]
+
+    def test_rust_setup_restores_nothing_for_a_release_build_on_the_default_branch(self):
+        lines = self.action("./.github/actions/rust-setup")
+        text = "\n".join(lines)
+        # (on unless a job says otherwise)
+        self.assertRegex(text, r'\n  release:\n    description: >-\n(      .*\n)+    default: "true"\n')
+        self.assertIn(f"lookup-only: ${{{{ inputs.release == 'true' && {self.MAIN} }}}}", text)
+        # only the checks say otherwise
+        jobs = [job for job in Outputs.jobs(self) if '          release: "false"' in expand(job_lines(job))]
+        self.assertEqual(jobs, ["test", "cross-check"])
+
+    def test_the_release_jobs_restore_only_what_is_checked(self):
+        for job in Outputs.jobs(self):
+            for block in self.cached(expand(job_lines(job))):
+                key = next(l for l in block if l.startswith("key: "))[5:]
+                if not key.startswith(self.CHECKED):
+                    self.assertIn(f"lookup-only: ${{{{ {self.MAIN} }}}}", block, f"{job}: {key}")
+
+    def test_the_jobs_that_hold_keys_use_no_cache(self):
+        for job in ("sign-update", "android-sign", "fdroid", "pages", "nightly"):
+            lines = expand(job_lines(job))
+            # (android-sign's tools are those that sign: not the APK's build, which has a cache)
+            cached = [b for b in self.cached(lines) if "if: inputs.tools == 'apk'" not in b]
+            self.assertEqual(cached, [], job)
+            self.assertFalse([l for l in lines if "rust-setup" in l or "rust-build" in l], job)
+        self.assertIn("          tools: sign", job_lines("android-sign"))
+        self.assertNotIn("cache:", "\n".join(self.action("./.github/actions/android-setup")))
+
+    def test_what_pip_installs_is_pinned_by_hash(self):
+        installs = [l.strip() for l in LINES if re.search(r'pip"? install', l)]
+        self.assertTrue(installs)
+        for line in installs:
+            self.assertRegex(line, r" --require-hashes .*-r \S+\.txt$", line)
+        self.assertIn("-r tools/pillow.txt", step("built-in skins up to date"))
+
+
 class FDroid(unittest.TestCase):
     """The fdroid job: after the release and the site, on the APK android-sign signed, and the nightly
     job without any of it."""
@@ -909,7 +1029,7 @@ class FDroid(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def step_names(self, job):
-        return [l.strip().removeprefix("- ").removeprefix("name: ").removeprefix("uses: ")
+        return [unpinned(l).strip().removeprefix("- ").removeprefix("name: ").removeprefix("uses: ")
                 for l in expand(job_lines(job)) if re.fullmatch(r"      - (name|uses): .*", l)]
 
     def test_after_the_release_and_the_site(self):
@@ -934,7 +1054,7 @@ class FDroid(unittest.TestCase):
 
     def test_the_apk_is_checked_before_the_tools_and_the_key(self):
         names = self.step_names("fdroid")
-        self.assertEqual(names[:2], ["actions/download-artifact@v8", "check the APK"])
+        self.assertEqual(names[:2], ["actions/download-artifact", "check the APK"])
         at = names.index("F-Droid repository")
         self.assertEqual(names[at - 1], "check the APK again")
         self.assertLess(names.index("F-Droid tools"), at - 1)

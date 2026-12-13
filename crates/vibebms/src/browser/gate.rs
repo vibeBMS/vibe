@@ -8,8 +8,11 @@
 //! within the size limit the player is asked about it, by its name, the
 //! host it came from and its size: a yes gives it its name (it is then
 //! brought into the library), a no deletes it. Nothing is remembered: the
-//! next download is asked about again. A slot is deleted when its download
-//! fails, when the browser closes, and at the next start if it was left.
+//! next download is asked about again. While it comes, what it has on disk
+//! is measured now and then: past the size limit it is given up and
+//! deleted (and the browser closed, which ends the transfer: `webview`). A
+//! slot is deleted when its download fails, when the browser closes, and
+//! at the next start if it was left.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,8 +21,13 @@ use std::time::{Duration, Instant};
 /// once, where it tells it at all).
 const REFUSAL_TOLD: Duration = Duration::from_secs(10);
 
-/// What a slot's file name starts and ends with.
+/// What a slot's file name starts and ends with. (A web view may write a
+/// file of its own beside it until the download ends, named after it: a
+/// `.crdownload` or `.wkdownload` after this.)
 const SLOT: (&str, &str) = (".browser-", ".part");
+
+/// How often a download under way is measured ([`Gate::overran`]).
+const MEASURED: Duration = Duration::from_millis(500);
 
 /// A download in its slot.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +67,8 @@ pub struct Gate {
     slots: u32,
     /// The folder the slots are made in.
     dir: Option<PathBuf>,
+    /// When the download under way was last measured.
+    measured: Option<Instant>,
 }
 
 /// The host a download at `url` comes from (a `blob:` address: its
@@ -101,18 +111,35 @@ pub fn clear_slots(dir: &Path) {
     remove_slots(dir, SLOT.0);
 }
 
+/// The slots in `dir` whose names start with `prefix`, and the files a
+/// web view writes beside them.
+fn slots(dir: &Path, prefix: &str) -> Vec<std::fs::DirEntry> {
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    (files.flatten())
+        .filter(|f| {
+            let name = f.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(prefix) && name.contains(SLOT.1)
+        })
+        .collect()
+}
+
 /// Delete the slots in `dir` whose names start with `prefix`.
 fn remove_slots(dir: &Path, prefix: &str) {
-    let Ok(files) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for f in files.flatten() {
-        let name = f.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(prefix) && name.ends_with(SLOT.1) {
-            let _ = std::fs::remove_file(f.path());
-        }
+    for f in slots(dir, prefix) {
+        let _ = std::fs::remove_file(f.path());
     }
+}
+
+/// `slot`'s folder, and its name (what the files of its download start
+/// with).
+fn slot_of(slot: &Path) -> Option<(&Path, String)> {
+    Some((
+        slot.parent()?,
+        slot.file_name()?.to_string_lossy().into_owned(),
+    ))
 }
 
 impl Gate {
@@ -135,7 +162,35 @@ impl Gate {
         };
         self.refused.retain(|(u, _)| u != url);
         self.saving = Some((url.to_string(), saved.clone()));
+        self.measured = None;
         Some(saved.path)
+    }
+
+    /// The download being saved, measured (at most every [`MEASURED`]) by
+    /// the bytes its files have on disk: past `limit` it is given up, its
+    /// files deleted, and its end is nobody's; its name. The web view goes
+    /// on writing until it is closed: the caller closes it.
+    pub fn overran(&mut self, limit: u64, now: Instant) -> Option<String> {
+        let (_, saved) = self.saving.as_ref()?;
+        if self.measured.is_some_and(|at| now < at + MEASURED) {
+            return None;
+        }
+        self.measured = Some(now);
+        let (dir, name) = slot_of(&saved.path)?;
+        let files = slots(dir, &name);
+        let size: u64 = (files.iter())
+            .filter_map(|f| f.metadata().ok())
+            .map(|m| m.len())
+            .sum();
+        if size <= limit {
+            return None;
+        }
+        let (url, saved) = self.saving.take()?;
+        for f in files {
+            let _ = std::fs::remove_file(f.path());
+        }
+        self.refused.push((url, now));
+        Some(saved.name)
     }
 
     /// The web view says the download from `url` ended (`ok`: whole). The
@@ -327,6 +382,39 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A download under way is measured as it comes, by what it has on
+    /// disk (its slot, and a file the web view writes beside it until the
+    /// end): past the limit it is given up, its files deleted, and its end,
+    /// when the web view tells it, is nobody's.
+    #[test]
+    fn too_large_while_it_comes_is_given_up() {
+        let dir = temp("inflight");
+        let t = Instant::now();
+        let mut g = Gate::default();
+        assert_eq!(g.overran(LIMIT, t), None);
+        let slot = save(&mut g, &dir, URL, "Pack.zip", 60);
+        assert_eq!(g.overran(LIMIT, t), None);
+        // (a web view's file of its own beside the slot until the end)
+        let beside = dir.join(format!(
+            "{}.crdownload",
+            slot.file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::write(&beside, vec![0u8; 41]).unwrap();
+        // looked at now and then, not on every frame
+        assert_eq!(g.overran(LIMIT, t + MEASURED / 2), None);
+        assert_eq!(g.overran(LIMIT, t + MEASURED), Some("Pack.zip".into()));
+        assert!(files(&dir).is_empty());
+        assert_eq!(g.overran(LIMIT, t + MEASURED * 2), None);
+        assert_eq!(g.ended(URL, true, LIMIT, t), Arrival::Other);
+        assert_eq!(g.asked(), None);
+        // the next is taken; at the limit it goes on
+        let slot = g.started(URL, "Song.zip", &dir, t).unwrap();
+        std::fs::write(&slot, vec![0u8; LIMIT as usize]).unwrap();
+        assert_eq!(g.overran(LIMIT, t + MEASURED * 4), None);
+        assert_eq!(g.ended(URL, true, LIMIT, t), Arrival::Ask);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The download under way and the one not answered go with the
     /// browser; slots a run left are deleted, other files are not.
     #[test]
@@ -343,6 +431,7 @@ mod tests {
         drop(g);
         assert!(files(&dir).is_empty());
         std::fs::write(dir.join(".browser-1-1.part"), "x").unwrap();
+        std::fs::write(dir.join(".browser-1-2.part.crdownload"), "x").unwrap();
         std::fs::write(dir.join("Song.zip"), "x").unwrap();
         clear_slots(&dir);
         assert_eq!(files(&dir), ["Song.zip"]);

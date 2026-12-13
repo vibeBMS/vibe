@@ -33,7 +33,8 @@ pub fn check(
 /// GET `url`, `limit` bytes at most.
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
-    crate::platform::http::http_get_within(url, limit, move |r| {
+    use crate::platform::http::{http_get_within, Reach};
+    http_get_within(url, Reach::Any, limit, move |r| {
         let _ = tx.send(r);
     });
     rx.recv()
@@ -192,6 +193,7 @@ fn download(
     let (tx, rx) = std::sync::mpsc::channel();
     crate::platform::stream(
         url,
+        crate::platform::http::Reach::Any,
         size,
         None,
         move |c| {

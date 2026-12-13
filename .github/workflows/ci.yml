@@ -28,8 +28,9 @@ concurrency:
 # run number give the same bytes, which tools/reproduce.sh and the
 # Reproducible builds workflow check. It also gives nightlies thin LTO over 16
 # codegen units instead of the release profile's fat LTO in one unit:
-# dependencies come from the cache, but fat LTO re-optimises the whole program
-# single-threaded on every build (most of each build job's minutes); thin LTO
+# dependencies come from the cache (except on the default branch, whose builds
+# restore none: rust-setup's `release`), but fat LTO re-optimises the whole
+# program single-threaded on every build (most of each build job's minutes); thin LTO
 # is a few times faster to link and costs a few percent at run time. A stable
 # release keeps the profile's.
 env:
@@ -108,7 +109,7 @@ jobs:
       key-android: ${{ steps.pins.outputs.key-android }}
       source-date-epoch: ${{ steps.pins.outputs.source-date-epoch }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             tools/repro.env
@@ -140,7 +141,7 @@ jobs:
     name: test (lint + unit tests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt
         with:
           packages: libasound2-dev libudev-dev libwebkit2gtk-4.1-dev
@@ -148,6 +149,7 @@ jobs:
         with:
           components: rustfmt, clippy
           stamp: "false"
+          release: "false"
       # the built-in skins committed are what their generator makes, with
       # the Pillow (its FreeType) and the Inter faces they were made with:
       # another Inter version moves every glyph
@@ -158,7 +160,7 @@ jobs:
           echo "d1ca9cc3e26c347bd31977d4693bf6c371ee6b81a711e092923c8160c02e88ce  $RUNNER_TEMP/$deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/$deb" "$RUNNER_TEMP/inter"
           python3 -m venv "$RUNNER_TEMP/skins"
-          "$RUNNER_TEMP/skins/bin/pip" install -q pillow==12.3.0
+          "$RUNNER_TEMP/skins/bin/pip" install -q --require-hashes --only-binary :all: -r tools/pillow.txt
           "$RUNNER_TEMP/skins/bin/python" tools/gen_default_skins.py --check \
             --fonts "$RUNNER_TEMP/inter/usr/share/fonts/opentype/inter"
       # the checks the Toolchain pins workflow makes of what it found, which
@@ -181,13 +183,14 @@ jobs:
     needs: pins
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-setup
         with:
           targets: wasm32-unknown-unknown,aarch64-linux-android
           components: clippy
           cache-key: cross-check-${{ needs.pins.outputs.key-android }}
           stamp: "false"
+          release: "false"
       # THIRD_PARTY_LICENSES.md is what Cargo.lock gives: a crate that comes
       # or goes, or a new licence text, waits for it to be made again
       # (cargo-about, pinned in the script by version and hash). Here, off
@@ -247,7 +250,7 @@ jobs:
       # (rust-cache's: its cache is saved when only the Flatpak failed)
       CACHE_ON_FAILURE: "true"
     steps: &build-linux-steps
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt
         with:
           # faketime: the bundle carries the time it is made, which it makes
@@ -294,7 +297,7 @@ jobs:
       - id: sha256
         run: echo "sha256=$(sha256sum < target/${{ matrix.target }}/release/vibebms | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
       # the executable alone (the downloads job links it in the run summary)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-${{ matrix.name }}
           path: target/${{ matrix.target }}/release/vibebms
@@ -311,11 +314,14 @@ jobs:
           fi
       # the runtime alone (about 430 MB from Flathub; the packaging needs
       # neither it nor the SDK, the check runs in it), installed for the user
-      # by the first run with this runtime
-      - uses: actions/cache@v6
+      # by the first run with this runtime. On the default branch it is not
+      # restored (the check runs it before the bundle's SHA-256 is taken),
+      # as rust-setup restores nothing there for a release build
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/flatpak
           key: flatpak-platform-${{ runner.arch }}-${{ env.RUNTIME }}
+          lookup-only: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # a failed Flatpak fails the job (after the executable's upload; the Rust
       # cache is saved all the same, CACHE_ON_FAILURE), so nothing is released
       # or published
@@ -341,7 +347,7 @@ jobs:
         if: steps.flatpak-check.outcome == 'success'
         run: echo "sha256=$(sha256sum < out/vibeBMS-linux-${{ matrix.arch }}.flatpak | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
       - if: steps.flatpak-check.outcome == 'success'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-linux-${{ matrix.arch }}-flatpak
           path: out/vibeBMS-linux-${{ matrix.arch }}.flatpak
@@ -383,7 +389,7 @@ jobs:
     outputs: &build-windows-outputs
       sha256: ${{ steps.sha256.outputs.sha256 }}
     steps: &build-windows-steps
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-build
         with:
           name: ${{ matrix.name }}
@@ -423,7 +429,7 @@ jobs:
       sha256-macos-x64: ${{ steps.executables.outputs.sha256-x64 }}
       sha256-macos-universal: ${{ steps.package.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-setup
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -439,11 +445,11 @@ jobs:
             cp "target/${t#*:}-apple-darwin/release/vibebms" "art/vibeBMS-macos-${t%%:*}/"
             echo "sha256-${t%%:*}=$(shasum -a 256 < "art/vibeBMS-macos-${t%%:*}/vibebms" | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-macos-arm64
           path: art/vibeBMS-macos-arm64
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-macos-x64
           path: art/vibeBMS-macos-x64
@@ -453,7 +459,7 @@ jobs:
           mkdir out
           tools/package_macos.sh art/vibeBMS-macos-arm64/vibebms art/vibeBMS-macos-x64/vibebms out
           echo "sha256=$(shasum -a 256 < out/vibebms-macos-universal.app.zip | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-macos-universal
           path: out/vibebms-macos-universal.app.zip
@@ -477,9 +483,9 @@ jobs:
       sha256: ${{ steps.dmg.outputs.sha256 }}
     steps:
       # (the image has no git yet: the checkout is the commit's files)
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: tools/build_deps.sh dmg
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vibeBMS-macos-universal
           path: app
@@ -498,7 +504,7 @@ jobs:
           echo "sha256=$(sha256sum < out/vibeBMS-macos-universal.dmg | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
         env:
           SOURCE_DATE_EPOCH: ${{ needs.pins.outputs.source-date-epoch }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-macos-dmg
           path: out/vibeBMS-macos-universal.dmg
@@ -511,11 +517,11 @@ jobs:
     needs: [pins, macos-dmg]
     runs-on: ${{ needs.pins.outputs.macos }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vibeBMS-macos-dmg
           path: dmg
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vibeBMS-macos-universal
           path: app
@@ -565,7 +571,7 @@ jobs:
     outputs: &build-portable-outputs
       sha256: ${{ steps.sha256.outputs.sha256 }}
     steps: &build-portable-steps
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: tools/build_deps.sh ${{ matrix.name }}
       - uses: ./.github/actions/rust-setup
         with:
@@ -577,7 +583,7 @@ jobs:
       - id: sha256
         shell: bash
         run: echo "sha256=$(sha256sum < target/${{ matrix.target }}/release/vibebms | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-${{ matrix.name }}
           path: target/${{ matrix.target }}/release/vibebms
@@ -613,7 +619,7 @@ jobs:
     steps:
       # (the image has no git yet: the checkout is the commit's files, which is
       # all the build needs)
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: tools/build_deps.sh web
       - uses: ./.github/actions/rust-setup
         with:
@@ -625,7 +631,7 @@ jobs:
       # hash and downloads it again if it is not the one it pins)
       - id: noto
         run: echo "commit=$(grep -o 'noto-cjk/[0-9a-f]\{40\}' tools/build_release.sh | head -1 | cut -c10-21)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             web/fonts/NotoSans*-Regular.otf
@@ -656,7 +662,7 @@ jobs:
           )
           echo "sha256=$(tree_sha256 web)" | tee -a "$GITHUB_OUTPUT"
       # (also the site's: the pages job deploys it, on the default branch)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-web
           path: web
@@ -682,7 +688,7 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vibeBMS-web
           path: art/vibeBMS-web
@@ -706,20 +712,20 @@ jobs:
           fi
       # (named for this attempt: a re-run of this job finds only its own; the
       # listing can lag the upload by a moment, so a second try)
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: art/vibeBMS-web
           name: github-pages-${{ github.run_attempt }}
       - id: first
         continue-on-error: true
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
       - if: steps.first.outcome == 'failure'
         run: sleep 30
       - id: second
         if: steps.first.outcome == 'failure'
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
@@ -734,7 +740,7 @@ jobs:
       # the .ipa's SHA-256: the nightly job publishes only this file
       sha256: ${{ steps.ipa.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-setup
         with:
           targets: aarch64-apple-ios
@@ -744,7 +750,7 @@ jobs:
       - run: tools/build_release.sh ios out
       - id: ipa
         run: echo "sha256=$(shasum -a 256 < out/vibeBMS-unsigned.ipa | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-ios-unsigned
           path: out/vibeBMS-unsigned.ipa
@@ -759,7 +765,7 @@ jobs:
       # job of the run can upload an artifact, but only this job sets this)
       sha256: ${{ steps.apk.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-setup
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -773,7 +779,7 @@ jobs:
         run: echo "sha256=$(sha256sum < out/vibeBMS-unsigned.apk | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
       # (not named vibeBMS-*: it is no download, and the nightly job takes
       # the signed one)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-unsigned
           path: out/vibeBMS-unsigned.apk
@@ -805,7 +811,7 @@ jobs:
       # and the fdroid job puts only it in the F-Droid repository
       sha256: ${{ steps.sign.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -814,7 +820,7 @@ jobs:
       - uses: ./.github/actions/android-setup
         with:
           tools: sign
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-unsigned
           path: unsigned
@@ -851,7 +857,7 @@ jobs:
             tools/build_release.sh sign unsigned/vibeBMS-unsigned.apk out
           rm "$ks"
           echo "sha256=$(sha256sum < out/vibeBMS.apk | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vibeBMS-android
           path: out/vibeBMS.apk
@@ -878,7 +884,7 @@ jobs:
       # only this job sets this)
       sha256: ${{ steps.manifest.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -887,7 +893,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # (each artifact in a folder of its own: the step below takes only the
       # files it names)
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vibeBMS-*
           path: art
@@ -979,7 +985,7 @@ jobs:
           ' prev/latest.json > out/latest.json
           cat out/latest.json
           echo "sha256=$(sha256sum < out/latest.json | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-manifest
           path: out/latest.json
@@ -988,8 +994,8 @@ jobs:
   # latest.json signed with the update key (an OpenSSH Ed25519 key, the
   # secret UPDATE_SIGNING_KEY of the environment `update-signing`;
   # docs/BUILDING.md, "Self-update"), in a job of its own that runs nothing
-  # of the repository's: no checkout, no action but the artifacts' own, and
-  # the runner's ssh-keygen. The key exists for the one step, and the
+  # of the repository's: no checkout, no action but the artifacts' own
+  # (pinned to a commit, as every action is), and the runner's ssh-keygen. The key exists for the one step, and the
   # environment is this job's alone: no job that runs a script or a
   # downloaded tool (the fdroid job's, in `release`) is given the key. It signs
   # only the latest.json whose SHA-256 update-manifest gave. Without
@@ -1007,7 +1013,7 @@ jobs:
       sha256: ${{ steps.sign.outputs.sha256 }}
     steps:
       - if: needs.update-manifest.outputs.signed == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-manifest
           path: manifest
@@ -1039,7 +1045,7 @@ jobs:
           ssh-keygen -q -Y sign -n vibebms-update -f "$key" manifest/latest.json < /dev/null
           echo "sha256=$(sha256sum < manifest/latest.json.sig | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - if: needs.update-manifest.outputs.signed == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-signature
           path: manifest/latest.json.sig
@@ -1056,18 +1062,18 @@ jobs:
     if: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools/update_key.pub
           sparse-checkout-cone-mode: false
       - if: hashFiles('tools/update_key.pub') != ''
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-manifest
           path: manifest
       - if: hashFiles('tools/update_key.pub') != ''
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-signature
           path: manifest
@@ -1143,14 +1149,14 @@ jobs:
             echo
             echo "Linux / macOS: \`chmod +x vibebms\` after unzipping; on macOS also \`xattr -d com.apple.quarantine vibebms\`."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.RELEASE == 'true'
         with:
           pattern: vibeBMS-*
           path: art
       # the scripts (the web build's zip, whether the branch moved on), and
       # the commit's time for the zip
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RELEASE == 'true'
         with:
           path: src
@@ -1168,12 +1174,12 @@ jobs:
       # latest.json (update-manifest) and, when the repository has
       # tools/update_key.pub, its signature (sign-update), which verify-update
       # checked
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.RELEASE == 'true'
         with:
           name: update-manifest
           path: update
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.RELEASE == 'true' && needs.update-manifest.outputs.signed == 'true'
         with:
           name: update-signature
@@ -1471,7 +1477,7 @@ jobs:
     env:
       VERSION: ${{ needs.update-manifest.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vibeBMS-android
           path: apk
@@ -1489,7 +1495,7 @@ jobs:
             exit 1
           fi
       # the scripts, the metadata and the repository's icon
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
           persist-credentials: false
@@ -1503,7 +1509,7 @@ jobs:
       # one of which has the key, run what was there when the pins were made.
       # (the Python tools/fdroidserver.txt's files were chosen for: another
       # version takes other wheels, which no hash there covers)
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: F-Droid tools

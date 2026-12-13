@@ -9,8 +9,10 @@
 //! arrived. The question is the game's, in the game's window, which the
 //! browser's window is in front of (on iOS the web view covers it): the
 //! browser is out of the way while it is asked. The web view says neither
-//! how large a download is nor lets one be stopped, so the size limit
-//! holds when the file has arrived: one over it is deleted.
+//! how large a download is nor lets one be stopped, so the size limit is
+//! kept by the file on disk: measured as it comes, a download past it
+//! closes the browser (which ends the transfer) and is deleted; one that
+//! arrives over it is deleted too.
 
 use super::gate::{Arrival, Gate};
 use super::imports::Imports;
@@ -466,6 +468,15 @@ impl Downloads {
                     }
                     Event::Closed => closed = true,
                 }
+            }
+            let overran = (self.gate.borrow_mut()).overran(MAX_DOWNLOAD, Instant::now());
+            if let Some(name) = overran {
+                closed = true;
+                ctx.toast(tr!(
+                    "{name} is larger than {gb} GB: not kept",
+                    name = name,
+                    gb = MAX_DOWNLOAD >> 30
+                ));
             }
         }
         if closed {
