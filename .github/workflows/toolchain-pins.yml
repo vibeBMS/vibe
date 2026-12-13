@@ -462,7 +462,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: read
+      # (the runs it waits for; CI started on the default branch once merged)
+      actions: write
     steps:
       # (the default branch's tools/repro_pins.py)
       - uses: actions/checkout@v7
@@ -514,7 +515,9 @@ jobs:
           rc=0
           python3 -I tools/repro_pins.py check "${args[@]}" || rc=$?
           case "$rc" in
-            0) gh pr merge -R "$REPO" "$PR" --squash --delete-branch --match-head-commit "$SHA" ;;
+            0) gh pr merge -R "$REPO" "$PR" --squash --delete-branch --match-head-commit "$SHA"
+               # (the merge starts no workflow, as in dependabot-merge.yml)
+               gh workflow run ci.yml -R "$REPO" --ref "$BASE" ;;
             3) echo "::warning::#$PR waits for a person (above)" ;;
             *) echo "::error::#$PR changes more than pins"; exit 1 ;;
           esac
