@@ -371,6 +371,7 @@ fn lua_skins_are_said_of() {
     let r = fx.check(&p);
     let f = found(&r, "lua-runtime-error");
     assert_eq!(f.line, Some(8));
+    assert!(!f.message.contains("traceback"), "{}", f.message);
 
     let p = fx.write("slow.luaskin", lua("while true do end", ""));
     assert!(codes(&fx.check(&p)).contains(&"lua-time-limit"));

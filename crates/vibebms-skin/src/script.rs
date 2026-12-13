@@ -628,7 +628,10 @@ return fns
                 _ => false,
             }
         }
-        let text = e.to_string();
+        // (its traceback, through the game's calls as much as the skin's,
+        // is left out)
+        let full = e.to_string();
+        let text = full.split("\nstack traceback:").next().unwrap_or_default();
         let code = if text.contains(TOO_LONG) {
             "lua-time-limit"
         } else if out_of_memory(e) || text.contains("not enough memory") {
@@ -639,7 +642,7 @@ return fns
         let file = file
             .map(Path::to_path_buf)
             .or_else(crate::findings::current_file);
-        let line = file.and_then(|f| chunk_line(&text, &f));
+        let line = file.and_then(|f| chunk_line(text, &f));
         crate::findings::report_in(code, None, line, || format!("{}: {text}", what()));
     }
 

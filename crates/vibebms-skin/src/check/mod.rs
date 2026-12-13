@@ -332,9 +332,11 @@ pub fn check_file(path: &Path, o: &CheckOptions) -> Report {
             Ok(skin) => images.add(skin),
             Err(e) => {
                 let said = seen.iter().any(|f| f.severity == Severity::Error);
-                let why = e
-                    .strip_prefix(&format!("{}: ", path.display()))
+                let why = (e.strip_prefix(&format!("{}: ", path.display())))
                     .unwrap_or(e)
+                    .split("\nstack traceback:")
+                    .next()
+                    .unwrap_or_default()
                     .to_string();
                 if !choices.is_empty() && defaults_load == Some(true) {
                     seen.push(finding_in(path, "custom-option-combo-fails", || {
