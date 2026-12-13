@@ -288,7 +288,37 @@ impl StdFiles {
             "{}: a built-in file, read before the game's files were installed",
             p.display()
         );
+        if p.starts_with(BUILTIN) || in_archive(p) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                log::error!(
+                    "{}: read before the game's files were installed: not found",
+                    p.display()
+                );
+            });
+        }
     }
+}
+
+/// The extensions of the archives songs are read from.
+const ARCHIVE_EXTS: [&str; 8] = ["zip", "7z", "rar", "lzh", "lha", "tar", "tgz", "tar.gz"];
+
+/// `p` is in a song's archive: a folder of its path is an archive's name
+/// marked with `!` (`pack.zip!/Song/x.bme`).
+fn in_archive(p: &Path) -> bool {
+    p.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        let Some(name) = name.strip_suffix('!') else {
+            return false;
+        };
+        ARCHIVE_EXTS.iter().any(|e| {
+            let at = name.len().saturating_sub(e.len() + 1);
+            name.len() > e.len() + 1
+                && name.is_char_boundary(at)
+                && name[at..].starts_with('.')
+                && name[at + 1..].eq_ignore_ascii_case(e)
+        })
+    })
 }
 
 impl Files for StdFiles {
@@ -562,6 +592,28 @@ mod tests {
 
     /// What is read with `std::fs` has no built-in files: one asked of it
     /// is a file system not installed, which debug builds stop at.
+    /// The paths of files in songs' archives, which only the game reads.
+    #[test]
+    fn archive_paths() {
+        for p in [
+            "/s/pack.zip!/Song/x.bme",
+            "pack.TAR.GZ!",
+            "a/b.Lzh!/c",
+            "x.7z!/y.7z!/z",
+        ] {
+            assert!(in_archive(Path::new(p)), "{p}");
+        }
+        for p in [
+            "/s/pack.zip/x",
+            "/s/Wow!/x.bme",
+            "/s/.zip!/x",
+            "/s/a.zipx!/x",
+            "/s/zip!/x",
+        ] {
+            assert!(!in_archive(Path::new(p)), "{p}");
+        }
+    }
+
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a built-in file")]

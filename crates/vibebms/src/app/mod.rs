@@ -122,6 +122,10 @@ impl App {
         profiles: crate::profiles::Profiles,
         proxy: EventLoopProxy<UserEvent>,
     ) -> App {
+        // skins read the game's files (built-in skins, archives) from the
+        // start, wherever it starts (Android reaches here, not the
+        // command line)
+        crate::skin::install();
         // now: a self-update replaces the file later (Windows), while this
         // build runs on
         #[cfg(desktop)]
