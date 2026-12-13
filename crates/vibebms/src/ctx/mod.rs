@@ -283,6 +283,8 @@ impl Ctx {
         mixer: Mixer,
         view: View,
     ) -> Ctx {
+        // skins read the game's files (built-in skins, archives)
+        crate::skin::install();
         let net = Net {
             hosts: crate::net::hosts::context(&config),
             archives: Default::default(),

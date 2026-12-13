@@ -293,6 +293,8 @@ fn attach_console() {
 /// subcommands and `--print-effective-options` are done here; `Err(code)`
 /// is the exit code then.
 pub fn run_before_window(paths: &crate::paths::Paths) -> Result<Launch, i32> {
+    // skins read the game's files, a subcommand's reads too
+    crate::skin::install();
     if crate::platform::IS_WEB || cfg!(mobile) {
         return Ok(Launch::default());
     }

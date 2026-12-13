@@ -19,21 +19,25 @@ pub(super) fn within_limits(
     Err(format!("{}: too many {what}", path.display()))
 }
 
-/// Pixel size of an image file (through the VFS).
-pub fn image_size(p: &std::path::Path) -> Option<(u32, u32)> {
-    let video = crate::gfx::video::is_video(p);
-    if !crate::platform::vfs::readable(p, if video { u64::MAX } else { MEDIA_MAX }) {
+/// Pixel size of an image file (through [`crate::fs`]); a video's is
+/// `video_size`'s (the game asks its video decoder).
+pub fn image_size_with(
+    p: &std::path::Path,
+    video_size: &dyn Fn(&std::path::Path) -> Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    let video = crate::media::is_video(p);
+    if !crate::fs::readable(p, if video { u64::MAX } else { MEDIA_MAX }) {
         return None;
     }
     if video {
-        return crate::gfx::video::size(p);
+        return video_size(p);
     }
     // the start of the file says, but for the odd JPEG with a large
     // preview ahead of its frame header
     const HEAD: usize = 64 << 10;
-    let head = crate::platform::vfs::read_head(p, HEAD).ok()?;
+    let head = crate::fs::read_head(p, HEAD).ok()?;
     image_size_of(&head, p).or_else(|| {
-        let whole = (head.len() == HEAD).then(|| crate::platform::vfs::read(p).ok())??;
+        let whole = (head.len() == HEAD).then(|| crate::fs::read(p).ok())??;
         image_size_of(&whole, p)
     })
 }
@@ -120,6 +124,12 @@ fn image_size_of(b: &[u8], p: &std::path::Path) -> Option<(u32, u32)> {
             .ok()
     })
     .flatten()
+}
+
+/// [`image_size_with`] without videos' sizes, for tests.
+#[cfg(test)]
+pub(crate) fn image_size(p: &std::path::Path) -> Option<(u32, u32)> {
+    image_size_with(p, &|_| None)
 }
 
 #[cfg(test)]

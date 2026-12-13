@@ -66,9 +66,8 @@ struct Glyph {
     advance: f32,
 }
 
-/// Bytes of a TrueType / OpenType font a skin names (a CJK font of every
-/// weight is some 30 MB).
-pub(crate) const FONT_MAX: u64 = 64 << 20;
+/// Bytes of a TrueType / OpenType font a skin names.
+pub(crate) use vibebms_skin::FONT_MAX;
 
 pub struct Text {
     /// The UI fonts in fallback order: a character is drawn with the first

@@ -107,7 +107,7 @@ impl<'a> Ctx<'a> {
     /// beatoraja destinations are y-up; ours are y-down.
     pub(super) fn dst(&self, d: &Value) -> Dst {
         let mut out = Dst {
-            blend: crate::gfx::Blend::from_skin(i(d, "blend", 0) as i32),
+            blend: crate::geom::Blend::from_skin(i(d, "blend", 0) as i32),
             center: i(d, "center", 0).clamp(0, 9) as usize,
             loop_ms: Dst::time(i(d, "loop", 0)),
             timer: self.dyn_id(d.get("timer"), ScriptKind::Timer).unwrap_or(0),
@@ -219,9 +219,8 @@ impl<'a> Ctx<'a> {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        (matches!(ext.as_str(), "ttf" | "otf" | "ttc")
-            && crate::platform::vfs::readable(&p, crate::gfx::text::FONT_MAX))
-        .then_some(p)
+        (matches!(ext.as_str(), "ttf" | "otf" | "ttc") && crate::fs::readable(&p, crate::FONT_MAX))
+            .then_some(p)
     }
 
     pub(super) fn number_kind(&self, def: &Value) -> Option<Kind> {

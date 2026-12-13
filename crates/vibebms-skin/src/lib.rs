@@ -1,23 +1,27 @@
-//! Skins (LR2 `.lr2skin` / CSV, beatoraja JSON / Lua) for the game's
+//! Skins (LR2 `.lr2skin` / CSV, beatoraja JSON / Lua) for vibeBMS's
 //! screens.
 //!
 //! A loader ([`lr2`], [`beatoraja`]) reads a skin file into the model
 //! ([`Skin`]), whose animations are evaluated against the [`SkinState`] a
-//! scene provides ([`Dst::eval`]); [`render`] draws it. This module picks
+//! scene provides ([`Dst::eval`]); the game draws it. This crate picks
 //! the loader for a file ([`load_file`], [`header`]) and lists the skins
-//! in a folder ([`find_skins`]).
+//! in a folder ([`find_skins`]). Files are read through [`fs`], which the
+//! game points at its own file system.
 
 pub mod beatoraja;
 mod eval;
+pub mod formats;
+pub mod fs;
+pub mod geom;
 mod graph;
 pub mod guard;
 mod images;
 mod load;
 pub mod lr2;
 mod luapat;
+pub mod media;
 mod model;
 mod options;
-pub mod render;
 pub mod script;
 mod state;
 mod style;
@@ -25,10 +29,9 @@ mod types;
 
 pub use eval::Frame;
 pub use graph::*;
-pub use images::image_size;
+pub use images::image_size_with;
 use load::no_panic;
-pub use load::Home;
-pub(crate) use load::{read_media, read_text};
+pub use load::{read_media, read_text, Home, FONT_MAX, MEDIA_MAX, TEXT_MAX};
 pub use model::*;
 pub use options::*;
 pub use state::{Counts, SkinState};
@@ -68,7 +71,7 @@ type Headers = HashMap<(PathBuf, (i64, i64)), Option<(SkinType, String)>>;
 static HEADERS: std::sync::Mutex<Option<Headers>> = std::sync::Mutex::new(None);
 
 fn header_read(path: &std::path::Path) -> Option<Option<(SkinType, String)>> {
-    let key = (path.to_path_buf(), crate::platform::vfs::stamp(path));
+    let key = (path.to_path_buf(), crate::fs::stamp(path));
     (HEADERS.lock().ok()?.get_or_insert_default().get(&key)).cloned()
 }
 
@@ -78,7 +81,7 @@ pub fn header(path: &std::path::Path, skins_root: &std::path::Path) -> Option<(S
     if let Some(h) = header_read(path) {
         return h;
     }
-    let key = (path.to_path_buf(), crate::platform::vfs::stamp(path));
+    let key = (path.to_path_buf(), crate::fs::stamp(path));
     let format = SkinFormat::of(path)?;
     let read = || {
         Ok(match format {
@@ -130,7 +133,7 @@ pub fn find_skins(dir: &std::path::Path) -> Vec<(PathBuf, SkinType, String)> {
         if depth > 4 {
             return;
         }
-        for e in crate::platform::vfs::read_dir(d).unwrap_or_default() {
+        for e in crate::fs::read_dir(d).unwrap_or_default() {
             let ext = e
                 .path
                 .extension()
@@ -158,7 +161,7 @@ pub fn find_skins(dir: &std::path::Path) -> Vec<(PathBuf, SkinType, String)> {
         if runs && spent >= LIST_TIME {
             continue;
         }
-        let start = crate::platform::Instant::now();
+        let start = web_time::Instant::now();
         let header = header(&p, dir);
         if runs {
             spent += start.elapsed();
@@ -170,9 +173,9 @@ pub fn find_skins(dir: &std::path::Path) -> Vec<(PathBuf, SkinType, String)> {
 
 /// Time a listing of the skins gives Lua skins to say what they are (a
 /// folder of skins that take long to); the rest come with a later one.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "testkit")))]
 const LIST_TIME: std::time::Duration = std::time::Duration::from_secs(4);
-#[cfg(test)]
+#[cfg(any(test, feature = "testkit"))]
 const LIST_TIME: std::time::Duration = script::HEADER_TIME;
 
 #[cfg(test)]

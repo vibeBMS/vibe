@@ -10,13 +10,7 @@ use crate::gfx::{Gfx, TexId};
 use std::path::Path;
 
 /// Video file extensions (charts' `#BMP`, LR2 skin `#IMAGE`).
-pub const VIDEO_EXTS: &[&str] = &[
-    "mpg", "mpeg", "m1v", "m2v", "avi", "wmv", "mp4", "m4v", "mkv", "webm", "mov", "flv", "ogv",
-];
-
-pub fn is_video(p: &Path) -> bool {
-    VIDEO_EXTS.contains(&crate::platform::vfs::ext_lower(p).as_str())
-}
+pub use vibebms_skin::media::{is_video, VIDEO_EXTS};
 
 /// Decoded frame rate.
 pub const FPS: u32 = 30;

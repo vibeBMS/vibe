@@ -228,3 +228,98 @@ fn a_number_of_too_many_places_has_the_most_it_may() {
     assert_eq!(digits_x(0, n + 8), [x(n - 4), x(n - 3), x(n - 2), x(n - 1)]);
     assert_eq!(digits_x(1, n + 8), [x(0), x(1), x(2), x(3)]);
 }
+
+/// A beatoraja skin's bitmap font: its glyphs, and the scale they are
+/// drawn at.
+#[test]
+fn bmfont_texts() {
+    let dir = std::env::temp_dir().join(format!("vibebms-bmf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fnt = "info face=\"My Font\" size=-32 bold=0\ncommon lineHeight=36 base=29 pages=1\n\
+page id=0 file=\"f_0.png\"\nchars count=1\n\
+char id=65 x=2 y=3 width=20 height=24 xoffset=1 yoffset=5 xadvance=22 page=0 chnl=15\n";
+    std::fs::write(dir.join("f.fnt"), fnt).unwrap();
+    let json = r#"{"type": 7, "name": "T", "w": 100, "h": 100,
+        "font": [{"id": 0, "path": "f.fnt"}],
+        "text": [{"id": "t", "ref": 10, "font": 0, "size": 24}],
+        "destination": [{"id": "t", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]}]}"#;
+    std::fs::write(dir.join("r.json"), json).unwrap();
+    let user = UserSettings::default();
+    let size = |_: &Path| Some((64, 64));
+    let s = beatoraja::load_with(&dir.join("r.json"), &dir, &user, None, &size).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let Kind::Text { style, .. } = &s.objects[0].kind else {
+        panic!("{:?}", s.objects[0].kind)
+    };
+    assert_eq!((style.font, style.size), (Some(0), Some(24.0)));
+    let f = &s.fonts[0];
+    assert_eq!((f.size, f.em), (36.0, 32.0));
+    // glyphs scale by the text's size over the font's (beatoraja), not
+    // by the destination height over the line height
+    use super::bmfont_scale;
+    assert_eq!(bmfont_scale(f, 10.0, Some(24.0)), 0.75);
+    assert_eq!(bmfont_scale(f, 18.0, None), 0.5);
+    let lr2 = BitmapFont {
+        size: 20.0,
+        ..Default::default()
+    };
+    assert_eq!(bmfont_scale(&lr2, 10.0, Some(24.0)), 0.5);
+    let (img, rect) = f.glyphs[&'A'];
+    assert!(s.images[img].as_ref().unwrap().ends_with("f_0.png"));
+    assert_eq!(
+        (rect, f.metrics[&'A']),
+        ([2.0, 3.0, 20.0, 24.0], [1.0, 5.0, 22.0])
+    );
+}
+
+/// A beatoraja text's outline and shadow: as the skin gives them, and as
+/// the distance-field shader draws them.
+#[test]
+fn text_outline_and_shadow() {
+    let dir = std::env::temp_dir().join(format!("vibebms-tfx-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fnt = "info face=\"F\" size=32\ncommon lineHeight=32 base=29 pages=1\n\
+page id=0 file=\"f_0.png\"\nchar id=65 x=0 y=0 width=20 height=24 xoffset=0 yoffset=0 xadvance=22 page=0\n";
+    std::fs::write(dir.join("d.fnt"), fnt).unwrap();
+    let json = r#"{"type": 7, "name": "T", "w": 100, "h": 100,
+        "font": [{"id": 0, "path": "f.ttf"}, {"id": 1, "path": "d.fnt", "type": 1}],
+        "text": [{"id": "t", "ref": 10, "font": 0, "outlineColor": "000000ff",
+                  "outlineWidth": 0.4, "shadowColor": "ff0000", "shadowOffsetX": 4,
+                  "shadowOffsetY": -2.5, "shadowSmoothness": 0.5},
+                 {"id": "u", "ref": 10, "font": 1}],
+        "destination": [{"id": "t", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]},
+                        {"id": "u", "dst": [{"x": 0, "y": 0, "w": 10, "h": 10}]}]}"#;
+    std::fs::write(dir.join("r.json"), json).unwrap();
+    let user = UserSettings::default();
+    let size = |_: &Path| Some((64, 64));
+    let s = beatoraja::load_with(&dir.join("r.json"), &dir, &user, None, &size).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let Kind::Text { style, .. } = &s.objects[0].kind else {
+        panic!()
+    };
+    let fx = &style.fx;
+    assert_eq!(
+        *fx,
+        TextFx {
+            outline_color: [0.0, 0.0, 0.0, 1.0],
+            outline_width: 0.4,
+            shadow_color: [1.0, 0.0, 0.0, 1.0],
+            shadow_offset: (4.0, -2.5),
+            shadow_smoothness: 0.5,
+        }
+    );
+    assert!(fx.has_shadow());
+    let st = super::text::sdf(fx);
+    assert!((st.outline_distance - 0.3).abs() < 1e-6);
+    assert_eq!(st.shadow_smoothing, 0.25);
+    // nothing given: beatoraja's defaults (transparent white, no shadow)
+    let Kind::Text { style, .. } = &s.objects[1].kind else {
+        panic!()
+    };
+    let (fx, font) = (&style.fx, style.font);
+    assert_eq!(*fx, TextFx::default());
+    assert!(!fx.has_shadow());
+    assert_eq!(super::text::sdf(fx).outline_distance, 0.5);
+    // a font of type 1 is a distance field
+    assert!(s.fonts[font.unwrap()].sdf);
+}

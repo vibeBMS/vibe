@@ -4,6 +4,7 @@ members = [
     "crates/vibebms-core",
     "crates/vibebms-ir",
     "crates/vibebms-audio",
+    "crates/vibebms-skin",
     "crates/vibebms",
     "crates/vibebms-android",
     "crates/vibebms-web",
@@ -24,6 +25,7 @@ vibebms-core = { path = "crates/vibebms-core" }
 bmseeker = { git = "https://github.com/vibeBMS/BMSeeker" }
 vibebms-ir = { path = "crates/vibebms-ir" }
 vibebms-audio = { path = "crates/vibebms-audio" }
+vibebms-skin = { path = "crates/vibebms-skin" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
