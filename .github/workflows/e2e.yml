@@ -29,12 +29,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt
         with:
           packages: xserver-xorg-video-dummy x11-xserver-utils xdotool libgl1-mesa-dri
       # (e2e-*: ci.yml's cache prune keeps it on every branch)
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.E2E_DIST }}
           key: e2e-beatoraja-${{ hashFiles('tools/e2e/beatoraja/versions.env') }}
@@ -62,7 +62,7 @@ jobs:
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit "${status:-0}"
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: behaviour
           path: |
@@ -77,13 +77,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt
         with:
           packages: >-
             xserver-xorg-video-dummy x11-xserver-utils xdotool libgl1-mesa-dri mesa-vulkan-drivers
             libxkbcommon-x11-0 ffmpeg libasound2-dev libudev-dev libwebkit2gtk-4.1-dev
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.E2E_DIST }}
           key: e2e-beatoraja-${{ hashFiles('tools/e2e/beatoraja/versions.env') }}
@@ -110,7 +110,7 @@ jobs:
             --work "$RUNNER_TEMP/render" --out "$RUNNER_TEMP/rendering"
           cat "$RUNNER_TEMP/rendering/report.md" >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rendering
           path: |

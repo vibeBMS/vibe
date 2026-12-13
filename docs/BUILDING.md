@@ -441,7 +441,8 @@ build that has the key takes the list only with a signature that matches.
   job output. The job `sign-update` runs in the environment `update-signing`: it downloads `latest.json` as an
   artifact, checks it against that SHA-256 (with `sha256sum`, before the key is written), and runs
   `ssh-keygen -Y sign -n vibebms-update` with the key, which exists for that step only. It gives the signature's
-  SHA-256 as a job output. It runs nothing from the repository (no checkout) and no action but the artifact ones.
+  SHA-256 as a job output. It runs nothing from the repository (no checkout) and no action but the artifact ones,
+  each pinned to a commit.
   The job `verify-update`, which has no secret, then checks both files against those SHA-256s, and the signature
   with `ssh-keygen -Y verify` against `tools/update_key.pub`. The `nightly` job (and `pages`) waits for both: if
   signing or the check fails, nothing is published. The `nightly` job checks the two files against the same

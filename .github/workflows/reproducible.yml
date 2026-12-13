@@ -176,7 +176,7 @@ jobs:
       RUN: ${{ needs.plan.outputs.run }}
       VIBEBMS_CHANNEL: ${{ inputs.channel }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
           path: src
@@ -279,7 +279,7 @@ jobs:
           cp "$RUNNER_TEMP/flatpak/vibeBMS-$a.flatpak" "$OUT/"
           (cd "$OUT" && sha256sum "vibeBMS-$a.flatpak" >> SHA256SUMS)
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repro-${{ matrix.artifact }}-${{ matrix.variant }}
           path: out
@@ -304,12 +304,12 @@ jobs:
       RUN: ${{ needs.plan.outputs.run }}
       VIBEBMS_CHANNEL: ${{ inputs.channel }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
           path: src
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: repro-macos-${{ matrix.variant }}
           path: out
@@ -336,7 +336,7 @@ jobs:
           sed -n 's/^toolchain=/dmg=/p; s/^image=/dmg image=/p' "$RUNNER_TEMP/dmg/build.txt" >> out/build.txt
           echo "made=true" >> "$GITHUB_OUTPUT"
       - if: steps.dmg.outputs.made == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repro-macos-${{ matrix.variant }}
           path: out
@@ -349,7 +349,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
           path: src
@@ -357,7 +357,7 @@ jobs:
           sparse-checkout: |
             tools
             Cargo.toml
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: repro-*
           path: art
@@ -458,7 +458,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           done < differ.txt
       - if: steps.compare.outputs.differ == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diffoscope
           path: diffoscope

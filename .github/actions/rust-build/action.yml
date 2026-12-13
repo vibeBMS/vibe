@@ -31,7 +31,7 @@ runs:
     - run: tools/build_release.sh ${{ inputs.name }}
       shell: bash
     # the executable alone (the downloads job links it in the run summary)
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: vibeBMS-${{ inputs.name }}
         path: |

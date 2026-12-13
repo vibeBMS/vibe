@@ -31,8 +31,12 @@ updates:
     cooldown:
       default-days: 7
 
+  # Every action is pinned to a commit with its version in a comment
+  # (`@<sha> # v1.2.3`), which Dependabot moves to the release's commit;
+  # .github/update_signing_test.py checks that none is used by tag. The
+  # composite actions are read where they are.
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday

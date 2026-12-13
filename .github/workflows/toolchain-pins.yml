@@ -58,7 +58,7 @@ jobs:
       windows: ${{ steps.labels.outputs.windows }}
       probes: ${{ steps.labels.outputs.probes }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools/repro.env
           sparse-checkout-cone-mode: false
@@ -110,7 +110,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools
           persist-credentials: false
@@ -168,7 +168,7 @@ jobs:
             echo "msvc@${{ matrix.label }}=$msvc"
             echo "sdk@${{ matrix.label }}=${sdk# }"
           } > facts.txt
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: facts-${{ matrix.label }}
           path: facts.txt
@@ -182,7 +182,7 @@ jobs:
       images: ${{ steps.registries.outputs.images }}
       linux-arm64: ${{ steps.registries.outputs.linux-arm64 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools/repro.env
           sparse-checkout-cone-mode: false
@@ -301,7 +301,7 @@ jobs:
             exit 1
           fi
       # (what the other registries gave is used all the same)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: facts-registries
@@ -315,7 +315,7 @@ jobs:
     if: ${{ !cancelled() && needs.registries.outputs.images == 'true' }}
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools
@@ -328,7 +328,7 @@ jobs:
             tools/build_deps.sh lock linux-arm64 > "$RUNNER_TEMP/linux-arm64.lock"
           head -4 "$RUNNER_TEMP/linux-arm64.lock"
           grep -vc '^#' "$RUNNER_TEMP/linux-arm64.lock"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lock-linux-arm64
           path: ${{ runner.temp }}/linux-arm64.lock
@@ -348,12 +348,12 @@ jobs:
       update-pr: ${{ steps.prs.outputs.update-pr }}
       update-sha: ${{ steps.prs.outputs.update-sha }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: facts-*
           path: facts
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.lock.result == 'success'
         with:
           name: lock-linux-arm64
@@ -466,7 +466,7 @@ jobs:
       actions: write
     steps:
       # (the default branch's tools/repro_pins.py)
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools/repro_pins.py
           sparse-checkout-cone-mode: false

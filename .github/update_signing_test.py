@@ -64,6 +64,11 @@ def job_lines(job):
     return LINES[at:end]
 
 
+def unpinned(line):
+    """`line` without the commit (and its version) an action it uses is pinned to: `- uses: actions/cache`."""
+    return re.sub(r"(uses: [^@\s]+)@[0-9a-f]{40}( # .*)?$", r"\1", line)
+
+
 def expand(lines):
     """`lines` with the block each alias (`key: *name`) stands for after it."""
     out = []
@@ -599,17 +604,17 @@ class Outputs(unittest.TestCase):
         at = job_at("pages")
         steps = self.block("pages", "steps")
         text = "\n".join(steps)
-        uses = [l.strip().removeprefix("- ").removeprefix("uses: ") for l in steps if "uses: " in l]
-        self.assertEqual(uses, ["actions/download-artifact@v8", "actions/upload-pages-artifact@v5",
-                                "actions/deploy-pages@v5", "actions/deploy-pages@v5"])
+        uses = [unpinned(l).strip().removeprefix("- ").removeprefix("uses: ") for l in steps if "uses: " in l]
+        self.assertEqual(uses, ["actions/download-artifact", "actions/upload-pages-artifact",
+                                "actions/deploy-pages", "actions/deploy-pages"])
         # the web job's artifact by its name, checked where it was put, and that folder uploaded
         self.assertIn("          name: vibeBMS-web\n          path: art/vibeBMS-web", text)
         self.assertIn("art/vibeBMS-web", CHECK_WEB)
         self.assertIn("          path: art/vibeBMS-web\n          name: github-pages-${{ github.run_attempt }}", text)
         # the check runs right after the download and right before the upload
-        names = [l.strip() for l in steps if re.fullmatch(r"\s+- (name|uses): .*", l)]
-        self.assertEqual(names[:3], ["- uses: actions/download-artifact@v8", "- name: check the web build",
-                                     "- uses: actions/upload-pages-artifact@v5"])
+        names = [unpinned(l).strip() for l in steps if re.fullmatch(r"\s+- (name|uses): .*", l)]
+        self.assertEqual(names[:3], ["- uses: actions/download-artifact", "- name: check the web build",
+                                     "- uses: actions/upload-pages-artifact"])
         # both tries deploy the artifact this attempt uploaded, and nothing else in the job uploads one
         self.assertEqual(re.findall(r"artifact_name: (.*)", text), ["github-pages-${{ github.run_attempt }}"] * 2)
         self.assertNotIn("upload-artifact", text)
@@ -887,6 +892,57 @@ class Nightly(ManifestJob):
         self.assertNotIn("published", r.outputs)
 
 
+class Pins(unittest.TestCase):
+    """Every action the workflows and the composite actions use is pinned to a commit, with its version in a
+    comment, which Dependabot moves (with its cooldown): a tag moved in an action's repository runs nothing new
+    here. Above all in the jobs that hold a key or a token that can write (sign-update, android-sign, fdroid,
+    pages, nightly), where an action could read the key from the runner."""
+
+    def uses(self, lines):
+        """What each step of `lines` uses, but local actions (whose own steps are read in their files)."""
+        for line in lines:
+            m = re.fullmatch(r"\s*(?:- )?uses: (.*)", line)
+            if m:
+                yield m.group(1)
+
+    def files(self):
+        here = WORKFLOW.parent.parent
+        return sorted(here.glob("workflows/*.yml")) + sorted(here.glob("actions/*/action.yml"))
+
+    def assert_pinned(self, what, where):
+        m = re.fullmatch(r"([\w.-]+/[\w.-]+)(/[\w./-]+)?@([0-9a-f]{40})(?: # (.*))?", what)
+        self.assertTrue(m, f"{where}: {what} is not pinned to a commit")
+        if m.group(1).startswith("actions/"):
+            self.assertRegex(m.group(4) or "", r"^v\d+\.\d+\.\d+$", f"{where}: {what} names no version")
+        return m.group(1), m.group(3), m.group(4)
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        pins = {}
+        for f in self.files():
+            for what in self.uses(f.read_text().splitlines()):
+                if not what.startswith("./"):
+                    repo, commit, version = self.assert_pinned(what, f.name)
+                    # (an action is at one commit wherever it is used)
+                    self.assertEqual(pins.setdefault(repo, (commit, version)), (commit, version), f"{f.name}: {what}")
+        self.assertIn("actions/checkout", pins)
+
+    def test_the_jobs_that_hold_keys_run_pinned_actions(self):
+        here = WORKFLOW.parent.parent.parent
+        held = set()
+        for job in Outputs.jobs(self):
+            text = "\n".join(l for l in expand(job_lines(job)) if not l.lstrip().startswith("#"))
+            if "secrets." in text or "environment:" in text or re.search(r"^      [\w-]+: write$", text, re.M):
+                held.add(job)
+        self.assertLessEqual({"sign-update", "android-sign", "fdroid", "pages", "nightly"}, held)
+        for job in held:
+            steps = list(self.uses(expand(job_lines(job))))
+            for what in steps:
+                if what.startswith("./"):
+                    steps += self.uses((here / what / "action.yml").read_text().splitlines())
+                else:
+                    self.assert_pinned(what, job)
+
+
 class FDroid(unittest.TestCase):
     """The fdroid job: after the release and the site, on the APK android-sign signed, and the nightly
     job without any of it."""
@@ -909,7 +965,7 @@ class FDroid(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def step_names(self, job):
-        return [l.strip().removeprefix("- ").removeprefix("name: ").removeprefix("uses: ")
+        return [unpinned(l).strip().removeprefix("- ").removeprefix("name: ").removeprefix("uses: ")
                 for l in expand(job_lines(job)) if re.fullmatch(r"      - (name|uses): .*", l)]
 
     def test_after_the_release_and_the_site(self):
@@ -934,7 +990,7 @@ class FDroid(unittest.TestCase):
 
     def test_the_apk_is_checked_before_the_tools_and_the_key(self):
         names = self.step_names("fdroid")
-        self.assertEqual(names[:2], ["actions/download-artifact@v8", "check the APK"])
+        self.assertEqual(names[:2], ["actions/download-artifact", "check the APK"])
         at = names.index("F-Droid repository")
         self.assertEqual(names[at - 1], "check the APK again")
         self.assertLess(names.index("F-Droid tools"), at - 1)

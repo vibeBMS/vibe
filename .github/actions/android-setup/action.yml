@@ -58,14 +58,14 @@ runs:
         ln -sf ../bin/apksigcopier "$RUNNER_TEMP/apksigcopier/path/apksigcopier"
         echo "$RUNNER_TEMP/apksigcopier/path" >> "$GITHUB_PATH"
     - if: inputs.tools != 'ndk'
-      uses: actions/setup-java@v6
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: ${{ steps.pins.outputs.java }}
     # Gradle's caches as one entry: the dependencies and the distribution
     # (the large parts), not setup-gradle's many small entries
     - if: inputs.tools == 'apk'
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.gradle/caches/modules-2

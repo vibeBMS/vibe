@@ -45,7 +45,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The scripts parse
         run: |
@@ -61,7 +61,7 @@ jobs:
       - name: LR2 from the cache
         id: cache
         if: env.LR2_SHA256 != ''
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}\lr2-zip
           key: e2e-lr2-${{ env.LR2_SHA256 }}
@@ -71,7 +71,7 @@ jobs:
         run: tools/e2e/lr2/fetch.ps1 -Url $env:LR2_URL -Out "$env:RUNNER_TEMP\lr2-zip\LR2_100201.zip" -Sha256 $env:LR2_SHA256
       - name: Keep LR2 in the cache
         if: steps.fetch.outcome == 'success' && env.LR2_SHA256 != ''
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}\lr2-zip
           key: e2e-lr2-${{ env.LR2_SHA256 }}
@@ -202,7 +202,7 @@ jobs:
           }
           $s -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       # this workflow's own outputs only: no LR2 file is ever in $OUT
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: e2e-lr2
