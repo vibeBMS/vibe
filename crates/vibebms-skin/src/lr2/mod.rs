@@ -26,6 +26,7 @@ use super::model::*;
 use super::options::*;
 use super::style::*;
 use super::types::*;
+use crate::findings::{self, report};
 use crate::fs;
 use crate::geom::Rect;
 use commands::{LaneImage, Line};
@@ -43,6 +44,27 @@ fn ints(f: &[&str]) -> [i64; 22] {
         v[i] = t.parse().unwrap_or(0);
     }
     v
+}
+
+/// Say which number fields of a `#SRC_` / `#DST_` line hold more than a
+/// number (`ints` drops the rest: `1.5` is read as 15). A colour
+/// (`00ff00`) is no number field.
+fn note_odd_fields(f: &[&str]) {
+    for (i, s) in f.iter().enumerate().skip(1).take(21) {
+        let t = s.trim();
+        let number = |c: char| c.is_ascii_digit() || matches!(c, '-' | '!' | '+');
+        let colour = matches!(t.len(), 6 | 8) && t.chars().all(|c| c.is_ascii_hexdigit());
+        if !t.chars().any(|c| c.is_ascii_digit())
+            || t.chars().all(|c| number(c) || c.is_whitespace())
+            || colour
+        {
+            continue;
+        }
+        report("field-not-number", || {
+            let read = ints(&f[..=i])[i];
+            format!("field {i} ({t:?}) is read as {read}")
+        });
+    }
 }
 
 /// Colours from fields `first..` ("RRGGBB[AA]"), `defaults` where empty.
@@ -128,6 +150,7 @@ fn add_dst_signed(dst: &mut Dst, v: &[i64; 22], mirror: bool) {
     if dst.keys.is_empty() {
         dst.acc = Acc::of(v[7] as i32);
         dst.blend = crate::geom::Blend::from_skin(v[12] as i32);
+        note_blend(v[12]);
         dst.center = v[15].clamp(0, 9) as usize;
         dst.loop_ms = Dst::time(v[16]);
         dst.timer = v[17] as i32;
@@ -144,6 +167,16 @@ fn add_dst_signed(dst: &mut Dst, v: &[i64; 22], mirror: bool) {
         color: [c(v[9]), c(v[10]), c(v[11]), c(v[8])],
         angle: v[14] as f32,
     });
+}
+
+/// Say when a destination's blend mode is none the game knows (it draws
+/// alpha).
+pub(crate) fn note_blend(blend: i64) {
+    if !matches!(blend, 0..=4 | 9) {
+        report("blend-unknown", || {
+            format!("blend {blend} is drawn as alpha")
+        });
+    }
 }
 
 /// Map an LR2 lane id (0 = 1P scratch, 1..9 = 1P keys, 10 = 2P scratch, ...).
@@ -194,7 +227,14 @@ struct Loader<'a> {
     depth: usize,
     includes: Includes,
     conds: Vec<Cond>,
+    /// A `#SRC_` line came since a `#DST_` line was last given an object
+    /// (checks: the `#DST_` lines of a `#SRC_` that made nothing are not
+    /// said to have none).
+    after_src: bool,
 }
+
+/// The ids of custom options (`#CUSTOMOPTION`, beatoraja `property`).
+pub(crate) const CUSTOM_OPS: std::ops::RangeInclusive<i32> = 900..=999;
 
 impl Loader<'_> {
     fn font(&self, i: i64) -> Option<usize> {
@@ -221,8 +261,30 @@ impl Loader<'_> {
                 .chars()
                 .filter(|c| c.is_ascii_digit() || *c == '-')
                 .collect();
-            t.parse::<i32>().map(|o| self.opt(o)).unwrap_or(false)
+            match t.parse::<i32>() {
+                Ok(o) => {
+                    self.note_undeclared(o);
+                    self.opt(o)
+                }
+                Err(_) => {
+                    let s = s.trim();
+                    report("lr2-if-not-number", || format!("{s:?} is no option number"));
+                    false
+                }
+            }
         })
+    }
+
+    /// Say when `op` is a custom option (900-999) the skin does not
+    /// declare (always off).
+    fn note_undeclared(&self, op: i32) {
+        let id = op.abs();
+        let custom = CUSTOM_OPS.contains(&id) && !self.options.contains_key(&id);
+        if custom && findings::active() && (self.static_option)(id).is_none() {
+            report("option-undeclared", || {
+                format!("option {id} is not declared by #CUSTOMOPTION: always off")
+            });
+        }
     }
 
     /// Resolve `LR2files\Theme\...` and wildcards (`#CUSTOMFILE`). Files
@@ -239,6 +301,9 @@ impl Loader<'_> {
         let p = fs::normalize(&base.join(&s));
         if Path::new(&s).has_root() || !p.starts_with(fs::normalize(&self.root)) {
             log::warn!("skin: {raw} is outside the skins folder");
+            report("path-outside-skins", || {
+                format!("{:?} is outside the skins folder: not read", raw.trim())
+            });
             return PathBuf::new();
         }
         self.glob(&fs::resolve_case(&p), raw)
@@ -287,6 +352,14 @@ impl Loader<'_> {
             .unwrap_or_else(|| p.to_path_buf())
     }
 
+    /// The lines of `text`, of file `file`.
+    fn lines(&mut self, file: &Path, text: &str) {
+        for (n, line) in text.lines().enumerate() {
+            let _here = findings::here(Some(file), Some(n as u32 + 1), None);
+            self.line(line);
+        }
+    }
+
     fn push(&mut self, kind: Kind) {
         self.skin.objects.push(Obj {
             kind,
@@ -313,10 +386,26 @@ impl Loader<'_> {
             .unwrap_or(vibebms_core::PlayMode::Beat7K)
     }
 
+    /// The lane of LR2 lane id `id` in `mode`, if it has it.
+    fn lane(&self, mode: vibebms_core::PlayMode, id: i64) -> Option<usize> {
+        let l = lane_of(mode, id);
+        if l.is_none() {
+            report("lane-out-of-mode", || {
+                format!(
+                    "lane {id} is not one of a {} skin's: not drawn",
+                    mode.label()
+                )
+            });
+        }
+        l
+    }
+
     /// A note image of the lane `v` names (the first one given counts).
     fn lane_src(&mut self, v: &[i64; 22], image: LaneImage) {
         let mode = self.mode();
-        let Some(l) = lane_of(mode, v[1]) else { return };
+        let Some(l) = self.lane(mode, v[1]) else {
+            return;
+        };
         let Some(s) = src(v, &self.images) else {
             return;
         };
@@ -340,6 +429,9 @@ impl Loader<'_> {
         let line = line.replace('"', "");
         let f: Vec<&str> = line.split(',').collect();
         let cmd = f[0].trim().to_ascii_uppercase();
+        if findings::active() && (cmd.starts_with("#SRC_") || cmd.starts_with("#DST_")) {
+            note_odd_fields(&f);
+        }
         // LR2 decides each #IF level by its own condition: the innermost
         // level says whether a line is read, even inside a level skipped
         let skipping = self.conds.last().is_some_and(|c| c.skip);
@@ -369,12 +461,17 @@ impl Loader<'_> {
                 self.conds.pop();
             }
             _ if skipping => {}
-            cmd => self.command(Line {
-                cmd,
-                f: &f,
-                v: ints(&f),
-                s1: f.get(1).map_or("", |s| s.trim()),
-            }),
+            cmd => {
+                // the #DST lines after it belong to what it made: one that
+                // made nothing has said so
+                self.after_src |= cmd.starts_with("#SRC_");
+                self.command(Line {
+                    cmd,
+                    f: &f,
+                    v: ints(&f),
+                    s1: f.get(1).map_or("", |s| s.trim()),
+                })
+            }
         }
     }
 }
@@ -430,9 +527,14 @@ pub fn load_with(
         depth: 0,
         includes: Includes::new(),
         conds: Vec::new(),
+        after_src: false,
     };
-    for line in text.lines() {
-        l.line(line);
+    l.lines(path, &text);
+    if !l.conds.is_empty() {
+        let n = l.conds.len();
+        findings::report_in("lr2-unclosed-if", Some(path), None, || {
+            format!("{n} #IF without #ENDIF at the end of the file")
+        });
     }
     within_limits(path, &l.includes, &l.images)?;
     // a button inside a panel is shown (and clickable) only while it is open
@@ -444,6 +546,12 @@ pub fn load_with(
     resolve_static_ops(&mut skin, &l.options);
     if !l.resolution_set {
         (skin.width, skin.height) = guess_resolution(&skin);
+        let (w, h) = (skin.width, skin.height);
+        if !skin.objects.is_empty() {
+            findings::report_in("resolution-guessed", Some(path), None, || {
+                format!("no #RESOLUTION: {w}x{h}, from where its objects reach")
+            });
+        }
     }
     if skin.horizontal {
         turn_lanes(&mut skin);
@@ -465,6 +573,9 @@ pub fn load_with(
     }
     // beatoraja's own key config skin is empty: its screen draws the rows
     if skin.objects.is_empty() && skin.kind != SkinType::KeyConfig {
+        findings::report_in("no-drawable-objects", Some(path), None, || {
+            "no object to draw: the built-in skin is shown".into()
+        });
         return Err(format!("{}: no drawable objects", path.display()));
     }
     Ok(skin)
@@ -587,6 +698,13 @@ pub fn load_font(
                 if size.is_some() {
                     tex.insert(num(1), images.len());
                     images.push((p, size));
+                } else {
+                    findings::report_in("image-missing", Some(path), None, || {
+                        format!(
+                            "font texture {} is not there or cannot be read",
+                            p.display()
+                        )
+                    });
                 }
             }
             "#R" => {

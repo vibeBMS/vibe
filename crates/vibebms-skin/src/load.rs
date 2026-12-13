@@ -57,6 +57,9 @@ pub(super) fn no_panic<T>(
         let said = (e.downcast_ref::<&str>().copied())
             .or_else(|| e.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("a panic");
+        crate::findings::report_in("reader-panic", Some(path), None, || {
+            format!("the skin reader failed ({said})")
+        });
         Err(format!(
             "{}: the skin reader failed ({said})",
             path.display()

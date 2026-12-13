@@ -9,7 +9,9 @@
 //! game points at its own file system.
 
 pub mod beatoraja;
+pub mod check;
 mod eval;
+pub mod findings;
 pub mod formats;
 pub mod fs;
 pub mod geom;
@@ -71,6 +73,10 @@ type Headers = HashMap<(PathBuf, (i64, i64)), Option<(SkinType, String)>>;
 static HEADERS: std::sync::Mutex<Option<Headers>> = std::sync::Mutex::new(None);
 
 fn header_read(path: &std::path::Path) -> Option<Option<(SkinType, String)>> {
+    // a check reads the file again: what it finds is said as it is read
+    if findings::active() {
+        return None;
+    }
     let key = (path.to_path_buf(), crate::fs::stamp(path));
     (HEADERS.lock().ok()?.get_or_insert_default().get(&key)).cloned()
 }

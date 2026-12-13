@@ -104,6 +104,12 @@ pub fn is_dir(p: &Path) -> bool {
     files().is_dir(p)
 }
 
+/// A file is there: [`is_file`], or a built-in file (which the game's
+/// file system reads but does not list).
+pub fn is_there(p: &Path) -> bool {
+    is_file(p) || (p.starts_with(BUILTIN) && read_head(p, 1).is_ok())
+}
+
 /// [`Files::stamp`].
 pub fn stamp(p: &Path) -> (i64, i64) {
     files().stamp(p)

@@ -23,6 +23,7 @@ use super::script::{self, ScriptKind};
 use super::state::SkinState;
 use super::style::*;
 use super::types::*;
+use crate::findings::{self, report};
 use crate::fs;
 use crate::geom::Rect;
 use files::{filepath_chosen, filepath_files, filepaths, FilePath};
@@ -106,15 +107,43 @@ struct Files<'a> {
 fn preprocess(v: Value, en: &HashSet<i64>, files: &mut Files, dir: &Path, depth: usize) -> Value {
     match v {
         Value::Object(m) if m.contains_key("include") && depth < 8 => {
-            let p = (files.home).file_from(dir, m["include"].as_str().unwrap_or(""));
+            let name = m["include"].as_str().unwrap_or("");
+            let p = (files.home).file_from(dir, name);
+            if p.is_none() {
+                report("path-outside-skins", || {
+                    format!("include {name:?} is outside the skins folder: not read")
+                });
+            }
             let inc = p.as_ref().and_then(|p| {
-                let text = String::from_utf8(files.includes.read(p)?).ok()?;
-                parse(&text).ok()
+                let over = files.includes.over;
+                let read = files.includes.read(p);
+                if read.is_none() && !over && !files.includes.over {
+                    report("include-missing", || {
+                        format!("include {name:?} is not there or cannot be read")
+                    });
+                }
+                let text = String::from_utf8(read?).ok()?;
+                parse(&text)
+                    .inspect_err(|e| {
+                        report("json-invalid", || format!("include {name:?}: {e}"));
+                    })
+                    .ok()
             });
             match (inc, p.as_deref().and_then(Path::parent)) {
                 (Some(inc), Some(dir)) => preprocess(inc, en, files, dir, depth + 1),
                 _ => Value::Null,
             }
+        }
+        Value::Object(m) if m.contains_key("include") => {
+            let name = m["include"].as_str().unwrap_or("");
+            report("include-limit", || {
+                format!("include {name:?} is not read: includes 8 levels deep")
+            });
+            Value::Object(
+                m.into_iter()
+                    .map(|(k, v)| (k, preprocess(v, en, files, dir, depth)))
+                    .collect::<Map<_, _>>(),
+            )
         }
         Value::Object(m) => Value::Object(
             m.into_iter()
@@ -242,7 +271,9 @@ fn header_of(
     static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
     let key = (path.to_path_buf(), fs::stamp(path));
     let cached = |c: &mut Option<Cache>| c.get_or_insert_default().get(&key).cloned();
-    if let Some(h) = CACHE.lock().ok().as_deref_mut().and_then(cached) {
+    // (a check runs the skin again: what it finds is said as it runs)
+    let check = crate::findings::active();
+    if let Some(h) = (CACHE.lock().ok().as_deref_mut().and_then(cached)).filter(|_| !check) {
         return Ok(h);
     }
     let h = std::sync::Arc::new(Header::of(&read_skin(path, home, None, None, limits)?.0));
@@ -316,11 +347,28 @@ fn read_skin(
     let text = read_text(path)
         .map(|b| vibebms_core::encoding::decode_text(&b))
         .map_err(|e| e.to_string())?;
-    let text = add_missing_commas(&text);
+    let repaired = add_missing_commas(&text);
+    if findings::active() && repaired != text {
+        report("json-repaired", || {
+            "values are separated by line breaks only, or numbers have leading zeros \
+             (read as beatoraja reads them)"
+                .into()
+        });
+    }
+    let text = repaired;
     parse(&text)
-        .or_else(|e| parse(&merge_double_braces(&text)).map_err(|_| e))
+        .or_else(|e| {
+            let v = parse(&merge_double_braces(&text)).map_err(|_| e)?;
+            report("json-repaired", || {
+                "`{{` read as `{` (as beatoraja reads it)".into()
+            });
+            Ok(v)
+        })
         .map(|v| (v, None))
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e: String| {
+            report("json-invalid", || e.clone());
+            format!("{}: {e}", path.display())
+        })
 }
 /// A skin's size (w, h), without building it.
 pub fn size(path: &Path, skins_root: &Path) -> Option<(f32, f32)> {
@@ -434,7 +482,9 @@ pub fn load_with(
                 .max(0) as usize,
         });
     }
-    for d in arr(sk.get("destination")) {
+    for (k, d) in arr(sk.get("destination")).iter().enumerate() {
+        let at = findings::active().then(|| format!("destination[{k}]"));
+        let _here = findings::here(None, None, at.as_deref());
         objects::add_object(&mut cx, &mut skin, d);
     }
     within_limits(path, &files.includes, &cx.images)?;
@@ -457,6 +507,9 @@ pub fn load_with(
     skin.images = cx.images.finish();
     // beatoraja's own key config skin is empty: its screen draws the rows
     if skin.objects.is_empty() && skin.kind != SkinType::KeyConfig {
+        findings::report_in("no-drawable-objects", Some(path), None, || {
+            "no object to draw: the built-in skin is shown".into()
+        });
         return Err(format!("{}: no drawable objects", path.display()));
     }
     Ok(skin)

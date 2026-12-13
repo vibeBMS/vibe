@@ -7,7 +7,8 @@ Contents: [Built-in skins](#built-in-skins) · [Touch perspective](#touch-perspe
 [Files a skin reads](#files-a-skin-reads) · [LR2 skins](#lr2-skins) ·
 [beatoraja skins](#beatoraja-skins) · [Battle skins](#battle-skins) ·
 [Key config and skin select screens](#key-config-and-skin-select-screens) · [Player totals](#player-totals) ·
-[Skin catalog](#skin-catalog) · [Sound sets](#sound-sets) · [vibeBMS extensions](#vibebms-extensions)
+[Skin catalog](#skin-catalog) · [Sound sets](#sound-sets) · [vibeBMS extensions](#vibebms-extensions) ·
+[Checking a skin](#checking-a-skin)
 
 ## Built-in skins
 
@@ -260,3 +261,122 @@ Ids vibeBMS adds to the ones beatoraja and LR2 skins use:
 - A beatoraja `source` with `"lazy": true` is loaded when something is first drawn from it (the built-in song
   select's panels). Until it is loaded, the objects that share an option with one drawn from it wait too, so a panel
   appears whole a frame or two later; clicks on them still count.
+
+## Checking a skin
+
+`vibebms skin check` loads skin files as the game does and says what the game does not show, or shows otherwise than
+the file says:
+
+```
+vibebms skin check <file|dir>... [--json] [--skins-root <dir>] [--option <name>=<choice>]...
+                   [--each-option | --all-options[=<max>] | --defaults] [--deny warnings] [--quiet] [--no-decode]
+```
+
+- **Files**: `.lr2skin`, `.csv`, `.json` and `.luaskin` files; a folder is each of those below it, but for JSON
+  files that say no `type` (the parts a skin includes). A built-in skin is named `<builtin>/skins/default/...`.
+- **Skins folder**: what a skin may read is in its skins folder: the game's, for a skin in it, else the skin's
+  ancestor named `skins`, else its own folder (`--skins-root` names it).
+- **Options**: the skin is loaded with its defaults and again with each choice of each custom option, the others at
+  their defaults (`--each-option`). `--all-options` loads every combination when there are at most `<max>` (256
+  unless given), else each choice, and says so (`sweep-capped`); `--defaults` loads the defaults only. An option
+  given with `--option` keeps its choice. A finding seen only with some choices lists them.
+- **Scripts**: a Lua skin's scripts run as it loads and for frames at 0, 1 and 5 seconds of a still scene (timers
+  off but the scene's own, options off, no numbers or texts), under the game's time and memory limits.
+- **Images** are measured and decoded as the game decodes them (`--no-decode`: measured only); videos are measured
+  where the game can play them.
+- **Nothing is written**: what scripts write goes nowhere, and the skin's folder is as it was.
+
+`vibebms-skin check` is the same check without the game (`cargo install --path crates/vibebms-skin`): it reads the
+machine's files only, so it does not read built-in skins (`builtin-path`) or measure videos.
+
+**Exit status**: 0 when no errors were found (warnings and infos do not count unless `--deny warnings`, which makes
+warnings fail too); 1 when there were; 2 for a wrong command line, a file or folder named that is not there, or a
+report that could not be written.
+
+**Text**: one line a finding, `file:line: severity[code]: where: message`, the options it was seen with below, then a
+line of counts. `--quiet` leaves infos out.
+
+**JSON** (`--json`): one document.
+
+```json
+{
+  "version": 1,
+  "files": [
+    {
+      "file": "skins/mine/play7.lr2skin",
+      "kind": "play7",
+      "type": 0,
+      "findings": [
+        {
+          "severity": "warning",
+          "code": "lr2-unsupported-command",
+          "message": "#FOO is not read",
+          "file": "skins/mine/play7.lr2skin",
+          "line": 6,
+          "at": null,
+          "options": [{ "name": "Lane", "choice": "B" }]
+        }
+      ]
+    }
+  ],
+  "errors": 0,
+  "warnings": 1,
+  "infos": 0
+}
+```
+
+`kind` and `type` are the skin's type (name and id; `null` when the file says none), a finding's `file` is the file it
+is in (an included file's own), `line` its line (`null` where it has none), `at` the object or destination it is
+about (`object 3 (image)`, `destination[5]`), and `options` the custom option choices it was seen with (empty: with
+the defaults). The codes are stable; a new version of the document adds fields, `version` changes when one changes
+meaning.
+
+**Codes**: errors are what the game does not show (or refuses to read); warnings, what it shows otherwise than the
+skin says; infos, what is good to know.
+
+| code | severity | meaning |
+|---|---|---|
+| `file-unreadable` | error | the skin file cannot be read |
+| `json-invalid` | error | the JSON skin cannot be parsed |
+| `json-repaired` | info | the JSON skin parses once commas or braces are repaired, as beatoraja reads it |
+| `reader-panic` | error | the skin reader failed on the file |
+| `no-drawable-objects` | error | the skin has nothing to draw: the game shows the built-in skin |
+| `load-failed` | error | the skin is not loaded |
+| `custom-option-combo-fails` | error | the skin loads with its defaults, not with these options |
+| `not-listed` | warning | the game's skin list does not show the file |
+| `builtin-path` | error | a built-in skin, which only the game can read |
+| `path-outside-skins` | error | a file outside the skins folder, which is not read |
+| `image-missing` | error | an image that is not there or cannot be read: what draws from it is dropped |
+| `image-undecodable` | error | an image that is there but is not decoded: not drawn |
+| `image-too-large` | error | an image larger than the game decodes (16384 a side, 64 Mpx) |
+| `image-scaled-on-small-gpus` | info | an image over 2048 a side, drawn scaled down where the GPU allows no more |
+| `image-unused` | info | an image nothing draws from, with any option checked |
+| `video-needs-ffmpeg` | info | a video, which is drawn only where ffmpeg is installed |
+| `font-unreadable` | error | a font that is not there or cannot be read: its text is drawn with the built-in font |
+| `font-too-large` | error | a font file over 64 MiB, which is not read |
+| `include-missing` | error | an included file that is not there or cannot be read |
+| `include-limit` | error | more included than a load may read (16 MiB in all, 8 levels deep) |
+| `frame-limit` | error | more animation frames than a skin may have |
+| `lr2-unsupported-command` | warning | a command vibeBMS does not read |
+| `lr2-bar-graph-type` | warning | a #SRC_BAR_GRAPH type that is not drawn |
+| `lr2-if-not-number` | warning | an #IF condition that is no number, so false |
+| `lr2-unclosed-if` | warning | an #IF without its #ENDIF |
+| `field-not-number` | warning | a number field with other characters, which are dropped |
+| `dst-without-src` | warning | a #DST line with no object before it |
+| `number-too-few-frames` | warning | a number with fewer than 10 digit images: not drawn |
+| `lane-out-of-mode` | info | a lane or judge the skin's mode does not have |
+| `resolution-guessed` | info | no #RESOLUTION: the size is guessed from the layout |
+| `unsupported-object` | warning | a destination whose id names nothing the game draws |
+| `lua-error` | error | a Lua script that fails to load or run |
+| `lua-runtime-error` | error | a script value that fails when it runs |
+| `lua-time-limit` | error | a Lua script that runs out of time |
+| `lua-memory-limit` | error | a Lua script that runs out of memory |
+| `lua-scripts-stopped` | error | scripts stopped for taking too long frame after frame |
+| `lua-custom-event` | warning | a custom event's action that fails |
+| `dst-offscreen` | warning | an object that is outside the screen at every key |
+| `dst-zero-size` | info | an object of no width or height at every key |
+| `src-outside-image` | warning | a source rectangle reaching outside its image |
+| `src-grid-uneven` | info | a source grid whose cells are not whole pixels |
+| `option-undeclared` | warning | a custom option (900-999) the skin does not declare: always off |
+| `blend-unknown` | info | a blend mode with no meaning, drawn as alpha |
+| `sweep-capped` | info | more option combinations than --all-options checks: each choice checked instead |

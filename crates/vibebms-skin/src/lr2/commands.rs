@@ -5,6 +5,35 @@
 use super::*;
 use vibebms_core::judge::Judge;
 
+/// The judge a `_NOWJUDGE` / `_NOWCOMBO` line numbers, said when it is
+/// none.
+fn judge_of(n: i64) -> Option<usize> {
+    let j = judge_slot(n);
+    if j.is_none() {
+        report("lane-out-of-mode", || {
+            format!("judge {n} is none of 0-5: not drawn")
+        });
+    }
+    j
+}
+
+/// A number's digits from the frames of its image: `None` (said) for
+/// fewer than 10.
+fn digits_of(n: usize) -> Option<usize> {
+    if n > 0 && n.is_multiple_of(24) {
+        Some(12)
+    } else if n > 0 && n.is_multiple_of(11) {
+        Some(11)
+    } else if n >= 10 {
+        Some(10)
+    } else {
+        report("number-too-few-frames", || {
+            format!("{n} digit images (10, 11 or 24 wanted): not drawn")
+        });
+        None
+    }
+}
+
 /// A command line: its name (upper case), fields and their numbers, and
 /// its first field as text.
 #[derive(Clone, Copy)]
@@ -118,11 +147,17 @@ impl Loader<'_> {
                     let p = self.path(s1);
                     if let Some(b) = self.includes.read(&p) {
                         self.depth += 1;
-                        for l in vibebms_core::encoding::decode_text(&b).lines() {
-                            self.line(l);
-                        }
+                        self.lines(&p, &vibebms_core::encoding::decode_text(&b));
                         self.depth -= 1;
+                    } else if !self.includes.over && !p.as_os_str().is_empty() {
+                        report("include-missing", || {
+                            format!("{s1:?} is not there or cannot be read")
+                        });
                     }
+                } else {
+                    report("include-limit", || {
+                        format!("{s1:?} is not read: includes 8 levels deep")
+                    });
                 }
             }
             // the image the previous screen's skin had at this index (a
@@ -271,17 +306,12 @@ impl Loader<'_> {
                     return true;
                 };
                 let n = s.frames.len();
-                let digits = if n % 24 == 0 {
-                    12
-                } else if n % 11 == 0 {
-                    s.frames.truncate(11);
-                    11
-                } else if n >= 10 {
-                    s.frames.truncate(10);
-                    10
-                } else {
+                let Some(digits) = digits_of(n) else {
                     return true;
                 };
+                if digits < 12 {
+                    s.frames.truncate(digits);
+                }
                 if cmd == "#SRC_NUMBER" {
                     self.push(Kind::Number {
                         id: v[11] as i32,
@@ -297,7 +327,7 @@ impl Loader<'_> {
                     });
                 } else {
                     let side = judge_side(cmd);
-                    let Some(j) = judge_slot(v[1]) else {
+                    let Some(j) = judge_of(v[1]) else {
                         return true;
                     };
                     let style = NumberStyle {
@@ -572,6 +602,10 @@ impl Loader<'_> {
                     g.bar.src = s_;
                 } else {
                     log::debug!("lr2 skin: #SRC_BAR_GRAPH type {} is not supported", v[1]);
+                    let t = v[1];
+                    report("lr2-bar-graph-type", || {
+                        format!("#SRC_BAR_GRAPH type {t} is not drawn (type 0 is)")
+                    });
                 }
             }
             "#DST_BAR_GRAPH" => {
@@ -725,7 +759,7 @@ impl Loader<'_> {
             }
             "#DST_NOTE" => {
                 let mode = self.mode();
-                if let Some(l) = lane_of(mode, v[1]) {
+                if let Some(l) = self.lane(mode, v[1]) {
                     if self.skin.lanes.len() < mode.lane_count() {
                         self.skin
                             .lanes
@@ -760,7 +794,7 @@ impl Loader<'_> {
             "#SRC_NOWJUDGE_1P" | "#SRC_NOWJUDGE_2P" | "#SRC_NOWJUDGE_3P" => {
                 self.cur = None;
                 let side = judge_side(cmd);
-                let Some(j) = judge_slot(v[1]) else {
+                let Some(j) = judge_of(v[1]) else {
                     return true;
                 };
                 if let Some(s) = src(&v, &self.images) {
@@ -799,7 +833,13 @@ impl Loader<'_> {
         let Line { cmd, f, v, .. } = l;
         match cmd {
             c if c.starts_with("#DST_") => {
+                if self.cur.is_none() && !self.after_src {
+                    report("dst-without-src", || {
+                        format!("{c} has no object before it: nothing is drawn")
+                    });
+                }
                 if let Some(i) = self.cur {
+                    self.after_src = false;
                     let first = self.skin.objects[i].dst.keys.is_empty();
                     if first {
                         // beatoraja offsets: built-in ones, then 21.. of the line
@@ -831,9 +871,16 @@ impl Loader<'_> {
             // ...): its #DST lines must not move the object before it
             c if c.starts_with("#SRC_") => {
                 log::debug!("lr2 skin: {c} is not supported");
+                report("lr2-unsupported-command", || format!("{c} is not drawn"));
                 self.cur = None
             }
-            c => log::debug!("lr2 skin: {c} is not supported"),
+            c => {
+                log::debug!("lr2 skin: {c} is not supported");
+                // (a header's end marks nothing)
+                if c != "#ENDOFHEADER" {
+                    report("lr2-unsupported-command", || format!("{c} is not read"));
+                }
+            }
         }
     }
 }
