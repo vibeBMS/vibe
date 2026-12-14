@@ -419,19 +419,24 @@ vibebms skin render <skin file> [--screen select|play|result] [--time <ms>] [--s
   `--screen` only checks that it is. Play skins of 4, 6, 8 and 9 keys, battle, decide, course result, key config
   and skin select skins cannot be previewed yet.
 - **What is shown**: the game's own screen with the skin chosen for it, in a made-up world that is the same
-  everywhere: default settings, English, the game's own font, the clock at 12:00 on a fixed day, and three made-up
-  songs (records of two of them). A play is an autoplay of a made-up chart (notes, long notes, mines, a BPM change
-  and a stop) with no sounds or BGA; a result is that of a made-up player's play of it, with some of every judge.
+  everywhere: default settings, English, the game's own font, the clock at 12:00 on 1 June 2026 (UTC), and three
+  made-up songs (records of two of them). What a skin would pick by chance or by the clock is picked the same way
+  each time: a `*` in a file path picks the first matching file by name, and Lua scripts get that noon from
+  `os.time` and `os.date` (as UTC), 0 from `os.clock`, and `math.random` seeded with it. A play is an autoplay of a made-up chart (notes, long notes, mines, a BPM change
+  and a stop) with no sounds or BGA; a result is that of a made-up player's play of it, with some of every judge, and the lamp and gauge that
+  play ends with.
   Nothing of the game's own settings, library or records is read or changed.
 - `--time` is the time on the screen's clock in milliseconds (5000 unless given): from the screen's start, a play's
   from the start of its lead-in. `--size` is the picture's size (the skin's own unless given; the skin is drawn
   letterboxed in it, as in a window of that size). `--option` chooses a custom option's choice; one the skin does
   not have is said, and its default drawn. The skins folder is found as `vibebms skin check` finds it
-  (`--skins-root` to name it). The picture is `-o`, else `<skin file's name>-<screen>.png` in the current folder.
+  (`--skins-root` to name it). The picture is `-o`, else `<skin file's name>-<screen>.png` in the current folder;
+  a file already there is replaced once the new picture is whole.
 - **Pixels**: the frame is drawn on the CPU the way the GPU draws it (the same blend modes, texture filtering and
   glyph outlines and shadows), so a picture can differ from a screenshot of the game by a step of colour here and
   there. Videos are drawn where ffmpeg is installed (else nothing, and a warning says so).
 
 **Exit status**: 0 when the picture was written; 1 when the skin could not be drawn (it does not load, its screen
 did not take it, or the picture could not be written); 2 for a wrong command line, a skin file that is not there,
-or a skin whose screen cannot be previewed yet.
+a picture that cannot be written there (a folder, or in a folder that is not there), or a skin whose screen cannot be
+previewed yet.

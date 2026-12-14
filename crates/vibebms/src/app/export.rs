@@ -336,22 +336,6 @@ impl Drop for Cleanup {
     }
 }
 
-/// Videos wait for their frames while it is held (`gfx::video::set_offline`).
-struct OfflineVideos;
-
-impl OfflineVideos {
-    fn on() -> OfflineVideos {
-        crate::gfx::video::set_offline(true);
-        OfflineVideos
-    }
-}
-
-impl Drop for OfflineVideos {
-    fn drop(&mut self) {
-        crate::gfx::video::set_offline(false);
-    }
-}
-
 /// `path` with `.<what>` before its extension.
 fn beside(path: &Path, what: &str, ext: &str) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -442,7 +426,7 @@ pub fn export_video(
     };
     let mut text = Text::new(&[ctx.paths.fonts.as_path()]);
     let mut batch = Batch::default();
-    let _videos = OfflineVideos::on();
+    let _videos = crate::gfx::video::Offline::hold();
     let mut scene = PlayScene::new(&mut ctx, req);
 
     // loading, by the wall clock

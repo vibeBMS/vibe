@@ -16,7 +16,7 @@ pub use vibebms_skin::media::{is_video, VIDEO_EXTS};
 pub const FPS: u32 = 30;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{ffmpeg, set_offline, size, Video};
+pub use native::{ffmpeg, size, Offline, Video};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -24,18 +24,30 @@ mod native {
     use std::io::Read;
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
     use std::sync::{Arc, Mutex, OnceLock};
 
-    /// Frames are drawn offline (a video export): each waits for its
+    /// The [`Offline`]s held: while there is one, frames are drawn
+    /// offline (a video export, a skin's preview), each waiting for its
     /// video frames, so they show at their times however slowly they
     /// decode.
-    static OFFLINE: AtomicBool = AtomicBool::new(false);
+    static OFFLINE: AtomicUsize = AtomicUsize::new(0);
 
-    /// Videos wait for their frames from now on ([`OFFLINE`]).
-    pub fn set_offline(on: bool) {
-        OFFLINE.store(on, Ordering::Relaxed);
+    /// While it is held, videos wait for their frames ([`OFFLINE`]).
+    pub struct Offline(());
+
+    impl Offline {
+        pub fn hold() -> Offline {
+            OFFLINE.fetch_add(1, Ordering::Relaxed);
+            Offline(())
+        }
+    }
+
+    impl Drop for Offline {
+        fn drop(&mut self) {
+            OFFLINE.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
     /// How long an offline frame waits for a video's frame at most.
@@ -315,7 +327,7 @@ mod native {
             }
             let due = frame - self.base;
             let mut latest = None;
-            let offline = OFFLINE.load(Ordering::Relaxed);
+            let offline = OFFLINE.load(Ordering::Relaxed) > 0;
             while self.shown < due && !self.ended {
                 let Some(run) = &self.run else { break };
                 let next = match offline {

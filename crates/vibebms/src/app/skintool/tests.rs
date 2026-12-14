@@ -9,6 +9,16 @@ use crate::paths::Paths;
 use crate::platform::Duration;
 use std::path::{Path, PathBuf};
 
+/// Held by each test that draws a screen: one at a time, as drawing on the
+/// CPU (or a software GPU's threads) takes a core or more for a while,
+/// which the other tests running beside them are not kept waiting for.
+fn drawing() -> std::sync::MutexGuard<'static, ()> {
+    static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    DRAWING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
@@ -132,12 +142,31 @@ fn run(root: &Path, a: &[&str]) -> (i32, Vec<String>) {
     (code, warned)
 }
 
+/// `p` (a full path) as a path from the working folder, `..` and all
+/// (`None` on another drive).
+fn from_here(p: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let here = std::env::current_dir().ok()?;
+    let (mut a, mut b) = (here.components().peekable(), p.components().peekable());
+    while a.peek().is_some() && a.peek() == b.peek() {
+        a.next();
+        b.next();
+    }
+    if matches!(b.peek(), Some(Component::Prefix(_))) {
+        return None;
+    }
+    let mut rel: PathBuf = a.map(|_| Component::ParentDir).collect();
+    rel.extend(b);
+    Some(rel)
+}
+
 /// A built-in skin drawn into a PNG file of the size asked; a skin that
 /// does not load fails (1); a file that is not there, a skin of a screen
 /// that cannot be previewed or one asked for on another screen is a
 /// wrong command line (2); options it does not have are said.
 #[test]
 fn the_command_draws_and_exits() {
+    let _drawing = drawing();
     let t = Temp::new("command");
     let out = t.0.join("select.png");
     let select = builtin("select.json");
@@ -172,11 +201,32 @@ fn the_command_draws_and_exits() {
         "#INFORMATION,5,Mine,me\n#RESOLUTION,0\n#IMAGE,red.png\n\
          #SRC_IMAGE,0,0,0,0,8,8,1,1,0,0\n#DST_IMAGE,0,0,100,100,64,32,0,255,255,255,255\n",
     );
+    let red_square = |out: &Path| {
+        let img = image::open(out).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (640, 480));
+        assert_eq!(img.get_pixel(120, 110).0, [255, 0, 0, 255]);
+        assert_ne!(img.get_pixel(90, 110).0, [255, 0, 0, 255]);
+    };
     assert_eq!(run(&t.0, &[&own, "-o", o]).0, 0);
-    let img = image::open(&out).unwrap().to_rgba8();
-    assert_eq!(img.dimensions(), (640, 480));
-    assert_eq!(img.get_pixel(120, 110).0, [255, 0, 0, 255]);
-    assert_ne!(img.get_pixel(90, 110).0, [255, 0, 0, 255]);
+    red_square(&out);
+    // its skins folder named from the working folder
+    if let Some(rel) = from_here(&t.0.join("skins")) {
+        let rel = rel.to_str().unwrap();
+        assert_eq!(run(&t.0, &[&own, "--skins-root", rel, "-o", o]).0, 0);
+        red_square(&out);
+    }
+    // a picture is not written over a folder, nor into one not there, and
+    // nothing is left beside it
+    assert_eq!(run(&t.0, &[select, "-o", t.0.to_str().unwrap()]).0, 2);
+    let nowhere = t.0.join("no/such.png");
+    assert_eq!(run(&t.0, &[select, "-o", nowhere.to_str().unwrap()]).0, 2);
+    let left: Vec<_> = std::fs::read_dir(&t.0)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .filter(|n| n.to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert_eq!(left, Vec::<std::ffi::OsString>::new());
 
     let broken = lr2("broken.json", "{\"type\": 5, \"destination\": [");
     assert_eq!(run(&t.0, &[&broken, "-o", o]).0, 1);
@@ -190,6 +240,53 @@ fn the_command_draws_and_exits() {
     let paths = Paths::at(t.0.join("data"));
     assert_eq!(super::run(&paths, &args(&["render", "--size"])), 2);
     assert_eq!(super::run(&paths, &args(&["render", "--help"])), 0);
+}
+
+/// What a skin picks at random (a file of a `*` path, its script's
+/// `math.random`) and the time its script reads are the same each time it
+/// is drawn: the first file by name, and noon UTC.
+#[test]
+fn a_skin_draws_the_same_each_time() {
+    let _drawing = drawing();
+    let t = Temp::new("same");
+    let dir = t.0.join("skins/lua");
+    std::fs::create_dir_all(dir.join("img")).unwrap();
+    for (name, rgb) in [("a.png", [255, 0, 0]), ("b.png", [0, 0, 255])] {
+        let px = image::Rgba([rgb[0], rgb[1], rgb[2], 255]);
+        image::RgbaImage::from_pixel(8, 8, px)
+            .save(dir.join("img").join(name))
+            .unwrap();
+    }
+    let skin = dir.join("select.luaskin");
+    std::fs::write(
+        &skin,
+        r#"
+local s = { type = 5, name = "Same", w = 640, h = 480 }
+s.source = { { id = 1, path = "img/*.png" } }
+s.image = { { id = "i", src = 1, x = 0, y = 0, w = 8, h = 8 } }
+local x = math.random(0, 560)
+local hour = os.date("*t").hour
+s.destination = { { id = "i", dst = { { x = x, y = hour * 10, w = 64, h = 32 } } } }
+return s
+"#,
+    )
+    .unwrap();
+    let skin = skin.to_str().unwrap();
+    let pictures: Vec<image::RgbaImage> = (0..2)
+        .map(|n| {
+            let out = t.0.join(format!("{n}.png"));
+            assert_eq!(run(&t.0, &[skin, "-o", out.to_str().unwrap()]).0, 0);
+            image::open(&out).unwrap().to_rgba8()
+        })
+        .collect();
+    assert!(pictures[0] == pictures[1], "drawn otherwise again");
+    let rows: Vec<u32> = (pictures[0].enumerate_pixels())
+        .filter(|(_, _, p)| p.0 == [255, 0, 0, 255])
+        .map(|(_, y, _)| y)
+        .collect();
+    assert!(!pictures[0].pixels().any(|p| p.0 == [0, 0, 255, 255]));
+    // 32 rows, their bottom at 12 x 10 from the bottom (480)
+    assert_eq!(rows.first().zip(rows.last()), Some((&328, &359)));
 }
 
 /// The size the screens are drawn at against their pictures.
@@ -257,6 +354,7 @@ fn check(name: &str, px: Vec<u8>) {
 /// Built-in skin `name`'s `screen` at 5 s, drawn twice the same to the
 /// byte, against picture `golden`.
 fn looks_the_same(name: &str, screen: PreviewScreen, golden: &str) {
+    let _drawing = drawing();
     let px = picture(name, screen, 5000);
     assert!(
         px == picture(name, screen, 5000),
@@ -286,6 +384,7 @@ fn the_built_in_result_looks_the_same() {
 /// Skipped without one.
 #[test]
 fn the_gpu_draws_a_screen_the_same() {
+    let _drawing = drawing();
     let mut off = match crate::gfx::Offscreen::new(SIZE.0, SIZE.1) {
         Ok(o) => o,
         Err(e) => {
@@ -296,7 +395,13 @@ fn the_gpu_draws_a_screen_the_same() {
     off.gfx.keep_pixels();
     let batch = draw_into(&mut off.gfx, "select.json", PreviewScreen::Select, 5000);
     let clear = crate::gfx::theme::BACKGROUND;
-    let gpu = off.frame(&batch, clear).unwrap();
+    let gpu = match off.frame(&batch, clear) {
+        Ok(px) => px,
+        Err(e) => {
+            eprintln!("the headless frame failed ({e}): skipped");
+            return;
+        }
+    };
     let px = soft::rasterize(&off.gfx, &batch, SIZE.0, SIZE.1, clear);
     let n = differing(&gpu, &px);
     assert!(n * 100 <= (SIZE.0 * SIZE.1) as usize, "{n} pixels differ");

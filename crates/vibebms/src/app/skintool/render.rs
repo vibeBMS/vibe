@@ -23,15 +23,18 @@ usage: vibebms skin render <skin file> [options]
   --option <name>=<choice>    a custom option's choice (again for more)
   --skins-root <dir>          the skins folder the skin reads its files from (default: as
                               `vibebms skin check` finds it)
-  -o, --out <file.png>        the picture (default: <skin file's name>-<screen>.png here)
+  -o, --out <file.png>        the picture (default: <skin file's name>-<screen>.png here),
+                              replaced if it is there
   --                          what follows is the skin file
 
 The screen shows a few made-up songs, a play of a made-up chart by autoplay and its result,
-in English and the game's own font, so that the same skin draws the same picture anywhere.
+in English and the game's own font, at noon on 1 June 2026 (UTC), so that the same skin draws
+the same picture anywhere: what a skin picks at random (a file of a `*` path, its scripts'
+math.random) it picks the same way each time.
 
 exit status: 0 drawn, 1 the skin could not be drawn (it does not load, or its screen does not
-take it), 2 a wrong command line, an argument that cannot be read, or a skin whose screen
-cannot be previewed yet";
+take it) or the picture not written, 2 a wrong command line, an argument that cannot be read,
+a picture that cannot be written there, or a skin whose screen cannot be previewed yet";
 
 /// The largest picture side.
 const MAX_SIDE: u32 = 8192;
@@ -177,26 +180,12 @@ pub fn run(paths: &Paths, args: &[String]) -> i32 {
     }
 }
 
-/// Videos wait for their frames while it is held (`gfx::video::set_offline`).
-struct OfflineVideos;
-
-impl OfflineVideos {
-    fn on() -> OfflineVideos {
-        crate::gfx::video::set_offline(true);
-        OfflineVideos
-    }
-}
-
-impl Drop for OfflineVideos {
-    fn drop(&mut self) {
-        crate::gfx::video::set_offline(false);
-    }
-}
-
 /// Render what `a` asks for (`paths`: the game's, whose skins folder a
 /// skin may be in); `warn` is told what is drawn otherwise than asked.
 pub fn render(paths: &Paths, a: &Args, warn: &mut dyn FnMut(String)) -> Result<Rendered, Failed> {
     let bad = |e: String| Failed(2, e);
+    // (the skin loaded the same each time, from its first load on)
+    let _fixed = sample::Fixed::on();
     let builtin = a.skin.starts_with(crate::platform::vfs::BUILTIN);
     let skin = if builtin {
         a.skin.clone()
@@ -207,8 +196,9 @@ pub fn render(paths: &Paths, a: &Args, warn: &mut dyn FnMut(String)) -> Result<R
         std::path::absolute(&a.skin).unwrap_or_else(|_| a.skin.clone())
     };
     let shown = a.skin.display();
+    // (by its full path, as the skin's: a skin reads the files below it)
     let root = match &a.skins_root {
-        Some(r) => r.clone(),
+        Some(r) => std::path::absolute(r).unwrap_or_else(|_| r.clone()),
         None => vibebms_skin::check::cli::file_skins_root(&skin, Some(&paths.skins)),
     };
 
@@ -257,6 +247,8 @@ pub fn render(paths: &Paths, a: &Args, warn: &mut dyn FnMut(String)) -> Result<R
         warn("its videos are not drawn: ffmpeg was not found".into());
     }
     drop(loaded);
+    let out = a.out_path(screen);
+    writable(&out).map_err(bad)?;
 
     let sample = Sample {
         skin: &skin,
@@ -268,7 +260,7 @@ pub fn render(paths: &Paths, a: &Args, warn: &mut dyn FnMut(String)) -> Result<R
     };
     let mut gfx = Gfx::in_memory();
     let drawn = {
-        let _videos = OfflineVideos::on();
+        let _videos = crate::gfx::video::Offline::hold();
         sample::draw(&mut gfx, &sample)
     };
     let (batch, took) = drawn.map_err(|e| Failed(1, e))?;
@@ -285,14 +277,46 @@ pub fn render(paths: &Paths, a: &Args, warn: &mut dyn FnMut(String)) -> Result<R
         ));
     }
     let px = soft::rasterize(&gfx, &batch, size.0, size.1, crate::gfx::theme::BACKGROUND);
-    let out = a.out_path(screen);
     write_png(&out, size, px).map_err(|e| Failed(1, format!("{}: {e}", out.display())))?;
     Ok(Rendered { out, screen, size })
 }
 
-/// `px` (RGBA rows) as a PNG file.
+/// Whether a picture can be written at `out`: not a folder, in a folder
+/// that is there.
+fn writable(out: &Path) -> Result<(), String> {
+    if out.is_dir() {
+        return Err(format!("{}: a folder, not a picture file", out.display()));
+    }
+    match out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        Some(d) if !d.is_dir() => Err(format!("{}: no such folder", d.display())),
+        _ => Ok(()),
+    }
+}
+
+/// `px` (RGBA rows) as a PNG file at `out`, in the place of what is there
+/// once it is whole: written beside it first, under a name no other
+/// program knows before.
 fn write_png(out: &Path, (w, h): (u32, u32), px: Vec<u8>) -> Result<(), String> {
+    use std::io::Write;
     let img = image::RgbaImage::from_raw(w, h, px).ok_or("the picture is short")?;
-    img.save_with_format(out, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let temp = out.with_file_name(format!(".{name}.{}.tmp", vibebms_core::hex(&random)));
+    let written = (|| {
+        let file = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|e| e.to_string())?;
+        let mut w = std::io::BufWriter::new(file);
+        img.write_to(&mut w, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        w.flush().map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, out).map_err(|e| e.to_string())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }

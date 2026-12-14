@@ -18,10 +18,10 @@ use crate::skin::SkinType;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vibebms_core::bot;
-use vibebms_core::gauge::GaugeType;
+use vibebms_core::gauge::GaugeAutoShift;
 use vibebms_core::play::{build_chart, build_engine};
 use vibebms_core::score::{Assist, ClearType};
-use vibebms_core::LnType;
+use vibebms_core::{LnType, PlayMode};
 
 /// The screens a skin can be previewed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,22 +96,23 @@ pub struct Sample<'a> {
     pub time: Duration,
 }
 
-/// The date and time the screens' clocks show (a Monday at noon).
-const CLOCK: [i64; 6] = [2026, 6, 1, 12, 0, 0];
+/// The date and time the screens' clocks show, and skins' scripts read:
+/// 2026-06-01 12:00:00 UTC, a Monday at noon.
+pub const CLOCK: i64 = 1_780_315_200;
 
-/// The clock shows [`CLOCK`] while it is held.
-struct FixedClock;
+/// While it is held, skins loaded on this thread are loaded the same each
+/// time and the clocks show [`CLOCK`] ([`vibebms_skin::fixed`]).
+pub struct Fixed(Option<i64>);
 
-impl FixedClock {
-    fn on() -> FixedClock {
-        crate::scene::skinvals::Clock::fix(Some(CLOCK));
-        FixedClock
+impl Fixed {
+    pub fn on() -> Fixed {
+        Fixed(vibebms_skin::fixed::set(Some(CLOCK)))
     }
 }
 
-impl Drop for FixedClock {
+impl Drop for Fixed {
     fn drop(&mut self) {
-        crate::scene::skinvals::Clock::fix(None);
+        vibebms_skin::fixed::set(self.0);
     }
 }
 
@@ -119,12 +120,21 @@ impl Drop for FixedClock {
 struct TempRoot(PathBuf);
 
 impl TempRoot {
-    fn new() -> TempRoot {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = format!("vibebms-skin-render-{}-{n}", std::process::id());
-        TempRoot(std::env::temp_dir().join(dir))
+    /// A new folder in the system's temporary one, by a name no other
+    /// program knows before it is made, and on Unix its owner's alone.
+    fn new() -> Result<TempRoot, String> {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random)
+            .map_err(|e| format!("cannot name a temporary folder ({e})"))?;
+        let name = format!("vibebms-skin-render-{}", vibebms_core::hex(&random));
+        let dir = std::env::temp_dir().join(name);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir);
+        #[cfg(not(unix))]
+        let made = std::fs::create_dir(&dir);
+        made.map_err(|e| format!("{}: cannot make the folder ({e})", dir.display()))?;
+        Ok(TempRoot(dir))
     }
 }
 
@@ -134,18 +144,29 @@ impl Drop for TempRoot {
     }
 }
 
+/// The play mode of a chart of `keys` keys (5, 7, 10, 14).
+fn mode(keys: usize) -> PlayMode {
+    match keys {
+        5 => PlayMode::Beat5K,
+        10 => PlayMode::Beat10K,
+        14 => PlayMode::Beat14K,
+        _ => PlayMode::Beat7K,
+    }
+}
+
 /// The songs of the list (their charts the bot's, at `root/songs/<n>`).
-fn songs(root: &Path, keys: usize) -> Vec<Song> {
-    let one = |n: usize, title: &str, level: &str, difficulty: i32| {
+fn songs(root: &Path, keys: usize) -> Result<Vec<Song>, String> {
+    let one = |n: usize, title: &str, level: &str, difficulty: i32| -> Result<Song, String> {
         let dir = root.join(format!("songs/{n}"));
         let chart = dir.join("chart.bme");
         let head = format!(
             "#TITLE {title}\n#SUBTITLE [ANOTHER]\n#ARTIST Composer\n#SUBARTIST obj: Charter\n\
              #GENRE SAMPLE\n#PLAYLEVEL {level}\n#DIFFICULTY {difficulty}\n"
         );
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(&chart, head + &bot::chart_text(keys, 21 + n as i64));
-        Song {
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&chart, head + &bot::chart_text(keys, 21 + n as i64)))
+            .map_err(|e| format!("{}: cannot write a sample chart ({e})", chart.display()))?;
+        Ok(Song {
             path: chart.to_string_lossy().into_owned(),
             folder: dir.to_string_lossy().into_owned(),
             md5: format!("{n:032x}"),
@@ -157,7 +178,7 @@ fn songs(root: &Path, keys: usize) -> Vec<Song> {
             genre: "SAMPLE".into(),
             level: level.into(),
             difficulty,
-            mode: vibebms_core::PlayMode::Beat7K,
+            mode: mode(keys),
             min_bpm: 120.0,
             max_bpm: 180.0,
             main_bpm: 150.0,
@@ -171,18 +192,18 @@ fn songs(root: &Path, keys: usize) -> Vec<Song> {
             judge: Some(2),
             density: [8.0, 15.5, 10.25],
             ..Song::default()
-        }
+        })
     };
-    vec![
-        one(1, "Sample Song", "11", 4),
-        one(2, "Another Sample", "7", 3),
-        one(3, "Third Sample", "3", 2),
-    ]
+    Ok(vec![
+        one(1, "Sample Song", "11", 4)?,
+        one(2, "Another Sample", "7", 3)?,
+        one(3, "Third Sample", "3", 2)?,
+    ])
 }
 
 /// A context on `root` with default settings, the sample songs (records
 /// of the first two), and `s.skin` chosen for its screen with its options.
-fn context(root: &Path, s: &Sample) -> Ctx {
+fn context(root: &Path, s: &Sample) -> Result<Ctx, String> {
     crate::i18n::set(crate::i18n::Lang::En);
     let mut paths = Paths::at(root.to_path_buf());
     paths.skins = s.skins_root.clone();
@@ -200,7 +221,7 @@ fn context(root: &Path, s: &Sample) -> Ctx {
     let view = crate::ctx::View::new(size, 1.0, screen, "");
     let profiles = crate::profiles::Profiles::open(&paths);
     let mut ctx = Ctx::new(paths, profiles, config, Default::default(), mixer, view);
-    let songs = songs(root, s.screen.keys());
+    let songs = songs(root, s.screen.keys())?;
     let rule = ctx.config.play.judge_preset;
     let ln = songs[0].score_ln(ctx.config.play.ln_pref()) as i32;
     for (song, clear, ex) in [
@@ -228,7 +249,7 @@ fn context(root: &Path, s: &Sample) -> Ctx {
     if let Some(key) = s.screen.kind().key() {
         ctx.config.skins.insert(key.into(), value);
     }
-    ctx
+    Ok(ctx)
 }
 
 /// The request of a play of the first song.
@@ -252,6 +273,14 @@ fn result_data(ctx: &Ctx) -> Result<ResultData, String> {
     let (mut e, _) = build_engine(&chart, &rules, None, false);
     let inputs = bot::inputs(&chart, None, 99);
     bot::drive(&mut e, &inputs, chart.length() + 2_000_000);
+    // its lamp as the play's end gives it
+    let gauge = &e.gauge;
+    let died = e.is_failed() && gauge.auto_shift != GaugeAutoShift::Continue;
+    let gauge_clear = match died {
+        true => None,
+        false => gauge.final_clear_gauge().map(|g| g.clear_type()),
+    };
+    let clear = e.score.clear_type(gauge_clear, Assist::None);
     // a play's result, not an autoplay's: nothing is kept or sent all the
     // same, the made-up world having no score database and no IR account
     Ok(ResultData {
@@ -263,8 +292,8 @@ fn result_data(ctx: &Ctx) -> Result<ResultData, String> {
         mode: chart.mode(),
         ln: LnType::Ln,
         score: e.score.clone(),
-        clear: ClearType::Normal,
-        gauge_type: GaugeType::Normal,
+        clear,
+        gauge_type: gauge.current_type(),
         gauge_value: e.gauge.value(),
         gauge_log: Vec::new(),
         timing_log: e.timing_log.clone(),
@@ -325,9 +354,9 @@ impl Frames<'_> {
 /// textures of `gfx`: the batch, and the skin file the screen drew with
 /// (another than `s.skin` when the screen did not take it).
 pub fn draw(gfx: &mut Gfx, s: &Sample) -> Result<(Batch, Option<PathBuf>), String> {
-    let _clock = FixedClock::on();
-    let root = TempRoot::new();
-    let mut ctx = context(&root.0, s);
+    let _fixed = Fixed::on();
+    let root = TempRoot::new()?;
+    let mut ctx = context(&root.0, s)?;
     let mut f = Frames {
         gfx,
         text: Text::built_in(),
