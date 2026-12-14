@@ -127,10 +127,9 @@ impl SelectScene {
         }
     }
 
-    /// How long the cursor has rested, by the wall clock (a test's own
-    /// clock if it set one).
+    /// How long the cursor has rested, by the wall clock (or the clock a
+    /// test or a skin preview set).
     fn since_move(&self) -> Duration {
-        #[cfg(test)]
         if let Some(now) = self.clock {
             return now.saturating_duration_since(self.last_move);
         }

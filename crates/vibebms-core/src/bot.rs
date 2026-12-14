@@ -1,7 +1,7 @@
-//! A made-up player and charts for tests (here and in the app's): it
-//! presses notes with some timing error, misses some, lets long notes go
-//! early now and then and presses where there is no note. The same seed
-//! plays the same.
+//! A made-up player and charts, for tests (here and in the app's) and the
+//! play a skin is previewed with (`vibebms skin render`): it presses notes
+//! with some timing error, misses some, lets long notes go early now and
+//! then and presses where there is no note. The same seed plays the same.
 
 use crate::chart::{Chart, NoteKind};
 use crate::engine::{Engine, InputEvent};

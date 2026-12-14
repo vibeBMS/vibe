@@ -264,6 +264,38 @@ if global then
 end
 "#;
 
+    /// The time fixed for a preview ([`crate::fixed`]): `os.time()` is it,
+    /// `os.date` shows it (and any other time) as UTC, `os.time` of a date
+    /// counts it as UTC, `os.clock()` is 0 and `math.random` is seeded
+    /// with it.
+    const FIXED: &str = r#"
+local at = ...
+math.randomseed(at)
+local date = os.date
+-- days from 1970-01-01 to a day of the Gregorian calendar
+local function days(y, m, d)
+  y = y + (m - 1) // 12
+  m = (m - 1) % 12 + 1
+  if m <= 2 then y = y - 1 end
+  local era = y // 400
+  local yoe = y - era * 400
+  local doy = (153 * ((m + 9) % 12) + 2) // 5 + d - 1
+  return era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+end
+os.time = function(t)
+  if t == nil then return at end
+  local s = days(t.year, t.month, t.day) * 86400
+    + (t.hour or 12) * 3600 + (t.min or 0) * 60 + (t.sec or 0)
+  return math.tointeger(s) or math.floor(s)
+end
+os.date = function(fmt, t)
+  fmt = fmt or "%c"
+  if type(fmt) == "string" and fmt:sub(1, 1) ~= "!" then fmt = "!" .. fmt end
+  return date(fmt, t or at)
+end
+os.clock = function() return 0 end
+"#;
+
     /// What beatoraja's Lua (LuaJ, Lua 5.2) has and Lua 5.4 lacks or does
     /// differently: `os` without what reaches the system, `bit32`,
     /// `unpack`, number arguments that need not be integers, and inert
@@ -1066,6 +1098,9 @@ end
                 .set_name("vibebms guard")
                 .call::<()>((expired_fn, TOO_LONG))?;
             lua.load(COMPAT).set_name("vibebms compat").call::<()>(())?;
+            if let Some(at) = crate::fixed::at() {
+                lua.load(FIXED).set_name("vibebms fixed").call::<()>(at)?;
+            }
             let vb = lua.create_table()?;
             let frame = Rc::new(Frame::default());
             install(&lua, &vb, &frame)?;

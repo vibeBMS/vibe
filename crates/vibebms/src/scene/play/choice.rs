@@ -83,14 +83,17 @@ pub fn perspective_skin(mode: PlayMode, portrait: bool) -> PathBuf {
 }
 
 /// Resolve a `config.skins` value: empty = the built-in default; anything
-/// else is a skin file relative to the data root (or absolute).
+/// else is a skin file relative to the data root (or absolute, or one of
+/// the built-in ones by its `<builtin>/…` path).
 pub fn configured_path(ctx: &Ctx, value: &str) -> Option<PathBuf> {
     // "classic" was the removed code-drawn view: use the default
     if value.is_empty() || value == "classic" || value == PERSPECTIVE {
         return None;
     }
     let p = PathBuf::from(value);
-    Some(if p.is_absolute() {
+    // (a built-in one's that stays among them: `<builtin>/../x` does not)
+    let builtin = crate::platform::vfs::normalize(&p).starts_with(crate::platform::vfs::BUILTIN);
+    Some(if p.is_absolute() || builtin {
         p
     } else {
         ctx.paths.root.join(p)

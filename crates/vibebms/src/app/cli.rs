@@ -6,7 +6,7 @@
 //! <section.key>=<value>`; `--print-effective-options` prints the play
 //! options they make and exits. `--ghost=best|last` and `--vs` choose a
 //! battle for the chart. Subcommands: `songs scan`, `songs list [--json]`,
-//! `export video` (`export`), `skin check` (`skintool`).
+//! `export video` (`export`), `skin check`, `skin render` (`skintool`).
 
 use crate::config::Config;
 use crate::ctx::overrides::{parent_mut, path_mut};
@@ -23,6 +23,7 @@ usage: vibebms [<chart>] [options]
        vibebms songs list [--json]
        vibebms export video <chart> [--replay <slot>] [--out <file>] [--size WxH] [--fps <fps>]
        vibebms skin check <file|dir>... [--json] [--deny warnings] [...]
+       vibebms skin render <skin file> [--time <ms>] [--size WxH] [--out <file.png>] [...]
 
   <chart>                     play this chart at start (song select after it)
   -a, --autoplay              autoplay it (no chart: AUTOPLAY on in song select)
@@ -49,6 +50,8 @@ viewer for BMS editors (uBMplay's command line):
                               (`vibebms export video --help`)
   skin check <file|dir>...    load skin files as the game does and say what it does not
                               show, or shows otherwise (`vibebms skin check --help`)
+  skin render <skin file>     draw a skin's screen into a PNG picture, with no GPU
+                              (`vibebms skin render --help`)
   -h, --help                  this text";
 
 /// What the command line asks for.

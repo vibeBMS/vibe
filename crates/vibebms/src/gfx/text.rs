@@ -167,9 +167,8 @@ impl Text {
     }
 
     /// The bundled font alone: the same glyphs on every machine and in
-    /// every UI language.
-    #[cfg(test)]
-    pub(crate) fn built_in() -> Text {
+    /// every UI language (tests, `vibebms skin render`).
+    pub fn built_in() -> Text {
         Text::with_fonts(&[], fontdb::Database::new())
     }
 

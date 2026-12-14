@@ -12,6 +12,7 @@ pub mod beatoraja;
 pub mod check;
 mod eval;
 pub mod findings;
+pub mod fixed;
 pub mod formats;
 pub mod fs;
 pub mod geom;

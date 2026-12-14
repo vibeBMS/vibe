@@ -125,7 +125,8 @@ pub(super) fn filepath_chosen(
 
 /// The file a skin names: a `filepath` whose path starts it puts the
 /// chosen file in place of its `*`; another `*` picks one of the matching
-/// files at random; other paths are matched to the files' letter case.
+/// files at random (the first by name while a time is [`crate::fixed`]);
+/// other paths are matched to the files' letter case.
 /// `None` for a path out of what the skin may read (`Home`): no folder is
 /// listed for it and no file looked for.
 ///
@@ -171,8 +172,12 @@ pub(super) fn skin_path(
         return home.file(&path);
     }
     found.sort();
-    let nanos = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos()) as usize;
-    Some(found.swap_remove(nanos % found.len()))
+    // (a preview's: the first, the same each time)
+    let pick = match crate::fixed::at() {
+        Some(_) => 0,
+        None => web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos()) as usize,
+    };
+    Some(found.swap_remove(pick % found.len()))
 }

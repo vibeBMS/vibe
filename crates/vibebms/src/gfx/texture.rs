@@ -7,9 +7,13 @@ use super::{TexId, ATLAS, ATLAS_SIZE};
 /// images in and a frame's batch names. They are made on the GPU's device
 /// ([`super::Gpu`] draws from them); without one (tests) a texture is its
 /// size only, so that frames can be recorded where nothing draws them.
+/// Textures that keep their pixels ([`Gfx::in_memory`]) can be drawn
+/// without a GPU ([`super::soft`]).
 pub struct Gfx {
     dev: Option<TexDevice>,
     pub(super) textures: Vec<Option<Texture>>,
+    /// Each texture keeps its RGBA bytes too.
+    keep: bool,
 }
 
 /// What textures are made with: the device and queue, and the layout and
@@ -24,8 +28,10 @@ pub(super) struct TexDevice {
 pub(super) struct Texture {
     /// (`None` without a device)
     pub gpu: Option<GpuTexture>,
-    w: u32,
-    h: u32,
+    /// Its RGBA rows, at its own size, where pixels are kept.
+    pub pixels: Option<std::cell::RefCell<Vec<u8>>>,
+    pub(super) w: u32,
+    pub(super) h: u32,
 }
 
 pub(super) struct GpuTexture {
@@ -44,17 +50,48 @@ impl Gfx {
         Gfx::with(None)
     }
 
+    /// Textures with no device that keep their pixels: what a frame drew
+    /// can be drawn on the CPU ([`super::soft::rasterize`]). No image is
+    /// scaled down to a GPU's largest texture.
+    pub fn in_memory() -> Gfx {
+        let mut g = Gfx {
+            dev: None,
+            textures: Vec::new(),
+            keep: true,
+        };
+        g.make_atlas();
+        g
+    }
+
+    /// From here on (right after it was made: what its textures held
+    /// before is not known) each texture keeps its pixels too, so that a
+    /// frame can be drawn both on the GPU and on the CPU.
+    pub fn keep_pixels(&mut self) {
+        self.keep = true;
+        for t in self.textures.iter_mut().flatten() {
+            if t.pixels.is_none() {
+                t.pixels = kept_pixels(t.w, t.h);
+            }
+        }
+        self.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
+    }
+
     fn with(dev: Option<TexDevice>) -> Gfx {
         let mut g = Gfx {
             dev,
             textures: Vec::new(),
+            keep: false,
         };
+        g.make_atlas();
+        g
+    }
+
+    fn make_atlas(&mut self) {
         // atlas: transparent (wgpu makes textures zeroed: nothing to
         // upload) with a white block in the corner
-        let id = g.create_texture(ATLAS_SIZE, ATLAS_SIZE, &[]);
+        let id = self.create_texture(ATLAS_SIZE, ATLAS_SIZE, &[]);
         debug_assert_eq!(id, ATLAS);
-        g.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
-        g
+        self.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
     }
 
     /// The size a `w`×`h` image is stored at: scaled down to the GPU's
@@ -77,7 +114,8 @@ impl Gfx {
             log::warn!("{w}x{h} image is larger than the GPU allows; scaled to {sw}x{sh}");
         }
         let gpu = self.dev.as_ref().map(|d| d.texture(sw, sh));
-        let t = Texture { gpu, w, h };
+        let pixels = if self.keep { kept_pixels(w, h) } else { None };
+        let t = Texture { gpu, pixels, w, h };
         let id = match self.textures.iter().position(|t| t.is_none()) {
             Some(i) => {
                 self.textures[i] = Some(t);
@@ -93,21 +131,24 @@ impl Gfx {
     }
 
     pub fn update_texture(&self, id: TexId, x: u32, y: u32, w: u32, h: u32, rgba: &[u8]) {
+        if let Some(Some(t)) = self.textures.get(id) {
+            t.keep(x, y, w, h, rgba);
+        }
         let (Some(dev), Some(Some(t @ Texture { gpu: Some(gt), .. }))) =
             (&self.dev, self.textures.get(id))
         else {
             return;
         };
-        if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+        let Some(n) = byte_len(w, h).filter(|n| w > 0 && h > 0 && rgba.len() >= *n) else {
             return;
-        }
+        };
         let stored = gt.texture.size();
         let scaled;
         let (w, h, rgba) = if (stored.width, stored.height) == (t.w, t.h) {
             (w, h, rgba)
         } else if (x, y, w, h) == (0, 0, t.w, t.h) {
             // a whole image larger than the GPU allows
-            let px = &rgba[..(w * h * 4) as usize];
+            let px = &rgba[..n];
             let Some(img) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, px) else {
                 return;
             };
@@ -150,6 +191,42 @@ impl Gfx {
             if let Some(t) = self.textures.get_mut(id) {
                 *t = None;
             }
+        }
+    }
+}
+
+/// The bytes of a `w`×`h` RGBA image, if they can be counted.
+fn byte_len(w: u32, h: u32) -> Option<usize> {
+    (w as usize).checked_mul(h as usize)?.checked_mul(4)
+}
+
+/// The largest texture whose pixels are kept (bytes): 1 GiB, an image of
+/// 16384×16384. One larger is drawn on the GPU only.
+const KEPT_MAX: usize = 1 << 30;
+
+/// Zeroed pixels of a `w`×`h` texture, if it is not too large to keep.
+fn kept_pixels(w: u32, h: u32) -> Option<std::cell::RefCell<Vec<u8>>> {
+    let n = byte_len(w, h).filter(|n| *n <= KEPT_MAX)?;
+    Some(vec![0; n].into())
+}
+
+impl Texture {
+    /// `rgba` (`w`×`h`) written at (`x`, `y`) into the pixels it keeps,
+    /// as far as it reaches.
+    fn keep(&self, x: u32, y: u32, w: u32, h: u32, rgba: &[u8]) {
+        let Some(px) = &self.pixels else {
+            return;
+        };
+        let short = byte_len(w, h).is_none_or(|n| rgba.len() < n);
+        if w == 0 || h == 0 || short || x >= self.w || y >= self.h {
+            return;
+        }
+        let mut px = px.borrow_mut();
+        let cols = (w.min(self.w.saturating_sub(x)) as usize) * 4;
+        for row in 0..h.min(self.h.saturating_sub(y)) {
+            let from = row as usize * w as usize * 4;
+            let to = ((y + row) as usize * self.w as usize + x as usize) * 4;
+            px[to..to + cols].copy_from_slice(&rgba[from..from + cols]);
         }
     }
 }

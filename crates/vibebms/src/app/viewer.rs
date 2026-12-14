@@ -113,11 +113,23 @@ pub fn forward_to(port: u16, req: &Request) -> bool {
     read_line(&mut s).is_some_and(|answer| answer.trim() == "OK")
 }
 
+/// A place among the connections served at once, given back when dropped.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Take the request `s` sends, if it is one the viewer serves, and answer
-/// it.
-fn serve(mut s: TcpStream, tx: &mpsc::Sender<Request>) {
+/// it. Its `slot` is given back once the line is read, before the answer:
+/// a program that has its answer holds no place.
+fn serve(mut s: TcpStream, slot: Slot, tx: &mpsc::Sender<Request>) {
     let _ = s.set_write_timeout(Some(PATIENCE));
-    let Some(line) = read_line(&mut s) else {
+    let line = read_line(&mut s);
+    drop(slot);
+    let Some(line) = line else {
         return;
     };
     let req = Request::parse(&line).filter(|r| match r {
@@ -156,16 +168,11 @@ impl Server {
                         serving.fetch_sub(1, Ordering::SeqCst);
                         continue;
                     }
-                    let (tx, done) = (tx.clone(), serving.clone());
-                    let served = std::thread::Builder::new()
+                    let (tx, slot) = (tx.clone(), Slot(serving.clone()));
+                    // (not spawned: the slot is dropped with the closure)
+                    let _ = std::thread::Builder::new()
                         .name("viewer request".into())
-                        .spawn(move || {
-                            serve(s, &tx);
-                            done.fetch_sub(1, Ordering::SeqCst);
-                        });
-                    if served.is_err() {
-                        serving.fetch_sub(1, Ordering::SeqCst);
-                    }
+                        .spawn(move || serve(s, slot, &tx));
                 }
             })
             .ok()?;

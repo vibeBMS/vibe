@@ -497,13 +497,18 @@ pub fn clock_number(id: i32) -> Option<i64> {
     (21..=26).contains(&id).then(|| Clock::now().number(id))?
 }
 
-/// The local date and time, read once for a frame's clock numbers.
+/// The local date and time, read once for a frame's clock numbers (a
+/// preview's fixed time instead, as UTC: [`vibebms_skin::fixed`]).
 pub struct Clock([i64; 6]);
 
 impl Clock {
     pub fn now() -> Clock {
         use chrono::{Datelike, Timelike};
-        let t = chrono::Local::now();
+        let fixed = vibebms_skin::fixed::at().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
+        let t = match fixed {
+            Some(t) => t.naive_utc(),
+            None => chrono::Local::now().naive_local(),
+        };
         Clock([
             t.year() as i64,
             t.month() as i64,
