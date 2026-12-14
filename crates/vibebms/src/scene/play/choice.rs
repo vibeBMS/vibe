@@ -91,13 +91,13 @@ pub fn configured_path(ctx: &Ctx, value: &str) -> Option<PathBuf> {
         return None;
     }
     let p = PathBuf::from(value);
-    Some(
-        if p.is_absolute() || p.starts_with(crate::platform::vfs::BUILTIN) {
-            p
-        } else {
-            ctx.paths.root.join(p)
-        },
-    )
+    // (a built-in one's that stays among them: `<builtin>/../x` does not)
+    let builtin = crate::platform::vfs::normalize(&p).starts_with(crate::platform::vfs::BUILTIN);
+    Some(if p.is_absolute() || builtin {
+        p
+    } else {
+        ctx.paths.root.join(p)
+    })
 }
 
 /// The skin file whose options and offsets a `config.skins` value of a
