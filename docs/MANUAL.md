@@ -65,6 +65,8 @@ The desktop executable takes a chart to play at start, options for this launch a
 | `vibebms songs scan` | scan the BMS folders into the song cache, as F12 does |
 | `vibebms songs list [--json]` | print the library as last scanned: a line per chart (MD5, key mode, level, title, path), or the cache's records as JSON |
 | `vibebms export video ...` | render a chart to a video file (below) |
+| `vibebms skin check <file\|dir>...` | load skin files as the game does and say what it does not show, or shows otherwise ([SKINS.md](SKINS.md#checking-a-skin)) |
+| `vibebms skin render <skin file>` | draw a skin's screen into a PNG picture, without a GPU ([SKINS.md](SKINS.md#previewing-a-skin)) |
 | `vibebms -P -N<measure> <chart>`, `vibebms -S` | the chart viewer for BMS editors (below) |
 
 Options given here are never written to `config.toml`; a setting changed in the game meanwhile is saved as usual. An
