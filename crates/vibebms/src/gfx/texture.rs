@@ -69,8 +69,9 @@ impl Gfx {
     pub fn keep_pixels(&mut self) {
         self.keep = true;
         for t in self.textures.iter_mut().flatten() {
-            let n = (t.w as usize) * (t.h as usize) * 4;
-            t.pixels.get_or_insert_with(|| vec![0; n].into());
+            if t.pixels.is_none() {
+                t.pixels = kept_pixels(t.w, t.h);
+            }
         }
         self.update_texture(ATLAS, 0, 0, 4, 4, &[255; 4 * 4 * 4]);
     }
@@ -113,8 +114,7 @@ impl Gfx {
             log::warn!("{w}x{h} image is larger than the GPU allows; scaled to {sw}x{sh}");
         }
         let gpu = self.dev.as_ref().map(|d| d.texture(sw, sh));
-        let n = (w as usize) * (h as usize) * 4;
-        let pixels = self.keep.then(|| vec![0; n].into());
+        let pixels = if self.keep { kept_pixels(w, h) } else { None };
         let t = Texture { gpu, pixels, w, h };
         let id = match self.textures.iter().position(|t| t.is_none()) {
             Some(i) => {
@@ -139,16 +139,16 @@ impl Gfx {
         else {
             return;
         };
-        if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+        let Some(n) = byte_len(w, h).filter(|n| w > 0 && h > 0 && rgba.len() >= *n) else {
             return;
-        }
+        };
         let stored = gt.texture.size();
         let scaled;
         let (w, h, rgba) = if (stored.width, stored.height) == (t.w, t.h) {
             (w, h, rgba)
         } else if (x, y, w, h) == (0, 0, t.w, t.h) {
             // a whole image larger than the GPU allows
-            let px = &rgba[..(w * h * 4) as usize];
+            let px = &rgba[..n];
             let Some(img) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, px) else {
                 return;
             };
@@ -195,6 +195,21 @@ impl Gfx {
     }
 }
 
+/// The bytes of a `w`×`h` RGBA image, if they can be counted.
+fn byte_len(w: u32, h: u32) -> Option<usize> {
+    (w as usize).checked_mul(h as usize)?.checked_mul(4)
+}
+
+/// The largest texture whose pixels are kept (bytes): 1 GiB, an image of
+/// 16384×16384. One larger is drawn on the GPU only.
+const KEPT_MAX: usize = 1 << 30;
+
+/// Zeroed pixels of a `w`×`h` texture, if it is not too large to keep.
+fn kept_pixels(w: u32, h: u32) -> Option<std::cell::RefCell<Vec<u8>>> {
+    let n = byte_len(w, h).filter(|n| *n <= KEPT_MAX)?;
+    Some(vec![0; n].into())
+}
+
 impl Texture {
     /// `rgba` (`w`×`h`) written at (`x`, `y`) into the pixels it keeps,
     /// as far as it reaches.
@@ -202,7 +217,7 @@ impl Texture {
         let Some(px) = &self.pixels else {
             return;
         };
-        let short = rgba.len() < (w as usize) * (h as usize) * 4;
+        let short = byte_len(w, h).is_none_or(|n| rgba.len() < n);
         if w == 0 || h == 0 || short || x >= self.w || y >= self.h {
             return;
         }
