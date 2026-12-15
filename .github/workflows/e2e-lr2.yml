@@ -119,13 +119,13 @@ jobs:
       - name: Virtual sound card (LABSN/sound-ci-helpers, VB-CABLE)
         id: vbcable
         continue-on-error: true
-        uses: LABSN/sound-ci-helpers@e9d6ba52163a3283714a68412036ddf33f78d49c
+        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
       - name: Virtual sound card, again (its download host fails now and then)
         if: steps.vbcable.outcome == 'failure'
         run: Start-Sleep -Seconds 20
       - name: Virtual sound card, second try
         if: steps.vbcable.outcome == 'failure'
-        uses: LABSN/sound-ci-helpers@e9d6ba52163a3283714a68412036ddf33f78d49c
+        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
 
       - name: Sound, with the virtual card
         if: env.PROBE == 'true'
