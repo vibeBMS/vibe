@@ -1,13 +1,22 @@
 name: Dependabot merge
 
-# Merges a Dependabot pull request once CI has passed on its head commit,
-# unless it changes a dependency's major version. Those wait for a person:
-# CI cannot check everything a new major may change (behaviour on devices,
-# licences and terms). Major follows Cargo: the first part of the old version
-# that is not 0, so 0.6 -> 0.8 is a major change, though Dependabot calls it
-# a minor update. A new Rust release (rust-toolchain.toml, 1.x) is a minor
-# update: it changes the release builds' bytes, which a commit of its own
-# allows, and CI builds and tests with it.
+# Merges a Dependabot pull request once CI has passed on its head commit:
+# the minor and patch updates of the crates and of the Android build's
+# Gradle dependencies, and a new Rust release (rust-toolchain.toml, 1.x),
+# which is a minor update: it changes the release builds' bytes, which a
+# commit of its own allows, and CI builds and tests with it. Dependabot
+# takes a release once it is 7 days old (.github/dependabot.yml's cooldown).
+# What waits for a person:
+# - a change of a dependency's major version: CI cannot check everything a
+#   new major may change (behaviour on devices, licences and terms). Major
+#   follows Cargo: the first part of the old version that is not 0, so
+#   0.6 -> 0.8 is a major change, though Dependabot calls it a minor update;
+# - a move from one commit to another (a git dependency), which has no
+#   version to read, but for the project's own repository (bmseeker);
+# - GitHub Actions updates (Dependabot's github_actions branches), and any
+#   pull request whose commit changes a file under .github/: actions run in
+#   the jobs that build, sign and publish the releases, with their secrets
+#   and tokens, so a person looks at each new one.
 # (A Toolchain pins pull request is merged by its own workflow,
 # toolchain-pins.yml: the CI run it starts gives no workflow_run event.)
 
@@ -58,7 +67,24 @@ jobs:
           fi
           jq -r .commit.message "$RUNNER_TEMP/commit.json" > "$RUNNER_TEMP/msg"
           cat > "$RUNNER_TEMP/held.py" <<'EOF'
-          import re, sys
+          import json, re, sys
+          # A GitHub Actions update waits for a person, whatever its version:
+          # by Dependabot's branch for it, or by the commit's files, any of them
+          # under .github/ (workflows, actions, Dependabot's settings). GitHub
+          # lists a commit's files 300 a page and no further than 3000: a list
+          # of 300 or more may be cut short, and is held as one that does.
+          branch, head = sys.argv[1], json.load(open(sys.argv[2]))
+          if branch.startswith("dependabot/github_actions/"):
+              print(f"github-actions ({branch}): a GitHub Actions update")
+          files = head.get("files")
+          if not isinstance(files, list) or len(files) >= 300:
+              count = len(files) if isinstance(files, list) else "no"
+              print(f"files ({count} listed): the list may not be all of the commit's")
+          else:
+              for f in files:
+                  for path in (f.get("filename"), f.get("previous_filename")):
+                      if isinstance(path, str) and path.startswith(".github/"):
+                          print(f"{path} (a file under .github/)")
           # Each update Dependabot lists, "Updates `x` from A to B" or
           # "Bumps [x](...) from A to B.", is held when it changes A's major:
           # its first part other than 0, as Cargo reads 0.x versions.
@@ -86,7 +112,7 @@ jobs:
               if o[: i + 1] != n[: i + 1] or n < o:
                   print(f"{name} {old} -> {new}")
           EOF
-          held=$(python3 -I "$RUNNER_TEMP/held.py" < "$RUNNER_TEMP/msg")
+          held=$(python3 -I "$RUNNER_TEMP/held.py" "$BRANCH" "$RUNNER_TEMP/commit.json" < "$RUNNER_TEMP/msg")
           if [ -n "$held" ] || grep -q "update-type: version-update:semver-major" "$RUNNER_TEMP/msg"; then
             echo "#$pr left for review:"
             echo "${held:-a major update}"
