@@ -84,6 +84,30 @@ class Choose(unittest.TestCase):
         self.assertIn(f"\nCARGO_NDK_VERSION={new}\n", up)
         self.assertEqual((ma, maj, err), (ENV, {}, ""))
 
+    def test_what_comes_with_no_time_to_wait_for_is_held(self):
+        # an image's new digest, the snapshot, the NDK and the build-tools
+        # (sdkmanager's list has no dates) go to the major pull request, even
+        # within their major versions; the dated tools stay in the update
+        new = {k: f"{PINS[k].split('@')[0]}@{DIGEST}" for k in sorted(repro_pins.IMAGES)}
+        new["UBUNTU_SNAPSHOT"] = "29991231T235959Z"
+        for key in ("NDK_VERSION", "BUILD_TOOLS_VERSION"):
+            new[key] = PINS[key] + ".1"
+        cargo_ndk = PINS["CARGO_NDK_VERSION"] + ".1"
+        up, ma, upd, maj, err = self.choose({**new, "CARGO_NDK_VERSION": cargo_ndk})
+        self.assertEqual((upd, maj, err), ({"CARGO_NDK_VERSION": cargo_ndk}, new, ""))
+        self.assertEqual(repro_pins.check(ENV, up)[1:], ([], []))
+        self.assertEqual(len(repro_pins.check(ENV, ma)[1]), len(new))
+        # main checks that the update it writes is not held
+        with tempfile.TemporaryDirectory() as d:
+            env, facts, upf, maf = (pathlib.Path(d, n) for n in ("repro.env", "facts.txt", "update.env", "major.env"))
+            env.write_text(ENV)
+            facts.write_text("".join(f"{k}={v}\n" for k, v in new.items()))
+            rc, out, _ = run(["choose", env, facts, upf, maf])
+            self.assertEqual(rc, 0)
+            self.assertEqual(upf.read_text(), ENV)
+            self.assertEqual(sorted(line.split("\t")[1] for line in out.splitlines()), sorted(new))
+            self.assertTrue(all(line.startswith("major\t") for line in out.splitlines()), out)
+
     def test_a_bad_fact_is_left_out_with_a_warning(self):
         # (Xcode, MSVC and the SDK come as lists, the labels as *_newest: below)
         for key in sorted(repro_pins.MOVED - repro_pins.LABELS - {"XCODE_VERSION", "MSVC_COMPONENT", "WINDOWS_SDK"}):
@@ -150,10 +174,30 @@ class Check(unittest.TestCase):
     def test_a_good_change_is_merged_or_held(self):
         self.assertEqual(self.check("CARGO_NDK_VERSION", PINS["CARGO_NDK_VERSION"] + ".1")[0], 0)
         self.assertEqual(self.check("LIBDMG_HFSPLUS_COMMIT", COMMIT)[0], 0)
-        self.assertEqual(self.check("WEB_IMAGE", f"{PINS['WEB_IMAGE'].split('@')[0]}@{DIGEST}")[0], 0)
+        self.assertEqual(self.check("JAVA_VERSION", PINS["JAVA_VERSION"] + ".1")[0], 0)
+        self.assertEqual(self.check("GRADLE_VERSION", PINS["GRADLE_VERSION"] + ".1")[0], 0)
         self.assertEqual(self.check("CARGO_NDK_VERSION", "99.0.0")[0], 3)
+        # what comes with no time to wait for, whatever its version
+        for key in sorted(repro_pins.IMAGES):
+            rc, out, _ = self.check(key, f"{PINS[key].split('@')[0]}@{DIGEST}")
+            self.assertEqual(rc, 3, key)
+            self.assertIn(f"held: {key}: a new digest of the image", out)
+        for key in ("NDK_VERSION", "BUILD_TOOLS_VERSION"):
+            self.assertEqual(self.check(key, PINS[key] + ".1")[0], 3, key)
+        self.assertEqual(self.check("UBUNTU_SNAPSHOT", "29991231T235959Z")[0], 3)
         self.assertEqual(self.check("MACOS_RUNNER", "macos-99")[0], 3)
         self.assertEqual(self.check("WEB_IMAGE", f"docker.io/library/debian:13@{DIGEST}")[0], 3)
+
+    def test_a_new_lock_is_held(self):
+        # (the merge job gives the lock when the pull request changes it: the
+        # packages of linux-arm64 move, as the snapshot moves x64's)
+        with tempfile.TemporaryDirectory() as d:
+            env, lock = pathlib.Path(d, "repro.env"), pathlib.Path(d, "linux-arm64.lock")
+            env.write_text(ENV)
+            lock.write_text((HERE / "linux-arm64.lock").read_text())
+            rc, out, _ = run(["check", env, env, lock])
+        self.assertEqual(rc, 3, out)
+        self.assertIn("held: tools/linux-arm64.lock", out)
 
     def test_a_bad_value_is_an_error(self):
         for key in sorted(repro_pins.MOVED):

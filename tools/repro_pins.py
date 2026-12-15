@@ -20,17 +20,20 @@ dots, an image <repository>[:<tag>]@sha256:<digest>, a commit 40 hex digits)
 is left out, with a warning on stderr.
 It writes two copies of <repro.env>: <update out> with the changes that are
 merged once CI passes (newer tools on the same runner labels, the same Xcode
-major), <major out> with those held for a person (a new runner label and its
-tools, a new major version of Xcode, the NDK, cargo-ndk, the JDK, Gradle or
-the build-tools).
+major; cargo-ndk, the JDK and Gradle within their majors, libdmg-hfsplus's
+commit: the releases the workflow waited 7 days for), <major out> with those
+held for a person (a new runner label and its tools, a new major version of
+Xcode, cargo-ndk, the JDK or Gradle, and whatever comes with no time to wait
+for: an image's new digest, UBUNTU_SNAPSHOT, the NDK and the build-tools).
 Each says what it changes on stdout.
 
 check: whether <head> changes only the values of pins (no other line), and
 which changes are held: exit 0 when none is, 3 when one is (each said on
 stdout), 1 when <head> changes anything else or gives a pin a value that does
 not look like one for it. With a lock (tools/build_deps.sh
-lock linux-arm64), also that it is one, for <head>'s image and packages. The
-Toolchain pins workflow's merge job runs it on its update.
+lock linux-arm64), also that it is one, for <head>'s image and packages; a
+lock is given when it changed, and other packages are held as UBUNTU_SNAPSHOT
+is. The Toolchain pins workflow's merge job runs it on its update.
 """
 import re
 import sys
@@ -43,6 +46,11 @@ MAJOR = {"XCODE_VERSION", "NDK_VERSION", "CARGO_NDK_VERSION", "JAVA_VERSION", "G
 VERSIONS = MAJOR | {"MSVC_COMPONENT", "WINDOWS_SDK", "UBUNTU_SNAPSHOT"}
 # images: the digest moves, the repository and tag stay
 IMAGES = {"LINUX_IMAGE_X64", "LINUX_IMAGE_ARM64", "PORTABLE_IMAGE_X64", "PORTABLE_IMAGE_ARM64", "WEB_IMAGE"}
+# what comes with no time to wait for (sdkmanager's list has no dates; the
+# snapshot is the archive as it is now): any change waits for a person, as
+# an image's new digest does. The release builds run in those images, with
+# those packages, the NDK's compilers and the build-tools' apksigner
+UNDATED = {"UBUNTU_SNAPSHOT", "NDK_VERSION", "BUILD_TOOLS_VERSION"}
 # commits of a repository built from source: any other full commit
 COMMITS = {"LIBDMG_HFSPLUS_COMMIT"}
 MOVED = LABELS | VERSIONS | IMAGES | COMMITS
@@ -101,6 +109,10 @@ def held(key, old, new):
         return f"{key}: a new major version ({old} -> {new})"
     if key in IMAGES and old.split("@")[0] != new.split("@")[0]:
         return f"{key}: another image, not another digest ({old} -> {new})"
+    if key in IMAGES:
+        return f"{key}: a new digest of the image ({old} -> {new})"
+    if key in UNDATED:
+        return f"{key}: a release with no time to wait for ({old} -> {new})"
     return None
 
 
@@ -221,6 +233,8 @@ def main(argv):
             print(f"error: {e}")
         if errors:
             return 1
+        if len(argv) == 5:
+            reasons.append("tools/linux-arm64.lock: other packages for linux-arm64")
         for k, v in changes.items():
             print(f"{k} = {v}")
         for r in reasons:
