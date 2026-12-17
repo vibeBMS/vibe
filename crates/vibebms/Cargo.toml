@@ -46,7 +46,8 @@ memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tga", "webp"] }
 web-time = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
-ehttp = { version = "0.7", features = ["streaming"] }
+# rustls-ring: ring, as ureq and rustls build here (0.8 defaults to aws-lc-rs)
+ehttp = { version = "0.8", default-features = false, features = ["streaming", "rustls-ring"] }
 # (preserve_order: `Config::to_toml` writes the keys in their order)
 toml = { version = "1", features = ["preserve_order"] }
 flate2 = "1"
@@ -57,7 +58,7 @@ webbrowser = { version = "1", features = ["hardened"] }
 
 # Desktop: trust the OS certificate store (corporate proxies, custom CAs).
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
-ehttp = { version = "0.7", features = ["platform-verifier"] }
+ehttp = { version = "0.8", default-features = false, features = ["platform-verifier"] }
 ureq = { version = "~3.5", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
 rfd = "0.18"
 wry = { version = "0.57", optional = true }
