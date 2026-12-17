@@ -510,6 +510,18 @@ impl PlayScene {
         Duration::from_millis(ms as u64)
     }
 
+    /// The skin file it draws with, once loaded (`vibebms skin render`).
+    pub fn skin_file(&self) -> Option<&std::path::Path> {
+        self.skin.as_ref().map(|s| s.skin.path.as_path())
+    }
+
+    /// Its skin's clock (the scene's time) starts at `t` instead of when
+    /// it was made (`vibebms skin render`: the same frames however long
+    /// the chart took to load).
+    pub fn set_scene_start(&mut self, t: Instant) {
+        self.scene_start = t;
+    }
+
     /// Loaded and set up: when its lead-in began (a video export's first
     /// frame).
     #[cfg(desktop)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of tools/check_layers.py: python3 tools/check_layers_test.py. Each
-puts a few lines into a copy of the app crate's sources and runs the script
-on it."""
+puts a few lines into a copy of the app crate's sources (and the skin
+crate's) and runs the script on it."""
 import importlib.util
 import pathlib
 import shutil
@@ -13,6 +13,7 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "check_layers.py"
 SRC = HERE.parent / "crates" / "vibebms" / "src"
+SKIN_SRC = HERE.parent / "crates" / "vibebms-skin" / "src"
 # an item of the scenes, the highest layer but the shell
 UP = "crate::scene::skinvals::judge_option"
 sys.dont_write_bytecode = True
@@ -22,18 +23,23 @@ _spec.loader.exec_module(check_layers)
 
 
 class CheckLayers(unittest.TestCase):
-    def run_on(self, files):
+    def run_on(self, files, skin_files=None):
         """The script's exit code and output on the sources with `files`
-        ({path: text}) added (appended to a file that is there)."""
+        ({path: text}) added (appended to a file that is there), and the
+        skin crate's with `skin_files`."""
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "src"
+            skin_src = pathlib.Path(tmp) / "skin_src"
             shutil.copytree(SRC, src)
-            for rel, text in files.items():
-                p = src / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                with open(p, "a", encoding="utf-8") as f:
-                    f.write("\n" + text)
-            r = subprocess.run([sys.executable, str(SCRIPT), str(src)], capture_output=True, text=True)
+            shutil.copytree(SKIN_SRC, skin_src)
+            for at, added in [(src, files), (skin_src, skin_files or {})]:
+                for rel, text in added.items():
+                    p = at / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    with open(p, "a", encoding="utf-8") as f:
+                        f.write("\n" + text)
+            r = subprocess.run([sys.executable, str(SCRIPT), str(src), str(skin_src)], capture_output=True,
+                               text=True)
             return r.returncode, r.stdout
 
     def fails(self, text, says):
@@ -255,6 +261,16 @@ class CheckLayers(unittest.TestCase):
             self.assertEqual(code, 1, text + out)
             self.assertIn("formats: 1 lines with a platform condition, more than the 0 CONDITIONS allows", out)
             self.assertIn("(formats/mod.rs:", out)
+
+    def test_the_skin_crates_conditions_are_counted(self):
+        code, out = self.run_on({}, {"formats/mod.rs": '#[cfg(target_os = "linux")]\npub fn f() {}\n'})
+        self.assertEqual(code, 1, out)
+        self.assertIn("vibebms-skin: 3 lines with a platform condition, more than the 2 CONDITIONS allows", out)
+        self.assertIn("behind the app's platform/, passed in (vibebms-skin/formats/mod.rs:", out)
+        self.assertIn("vibebms-skin/script.rs:", out)
+        # its tests' are not
+        text = '#[cfg(test)]\nmod more_tests {\n    #[cfg(windows)]\n    fn f() {}\n}\n'
+        self.assertEqual(self.run_on({}, {"formats/mod.rs": text})[0], 0)
 
     def test_a_condition_over_lines_is_one_line(self):
         code, out = self.run_on({"formats/mod.rs": "#[cfg(any(\n    windows,\n    unix,\n))]\npub fn f() {}\n"

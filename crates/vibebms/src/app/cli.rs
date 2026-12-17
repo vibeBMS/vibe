@@ -6,7 +6,7 @@
 //! <section.key>=<value>`; `--print-effective-options` prints the play
 //! options they make and exits. `--ghost=best|last` and `--vs` choose a
 //! battle for the chart. Subcommands: `songs scan`, `songs list [--json]`,
-//! `export video` (`export`).
+//! `export video` (`export`), `skin check`, `skin render` (`skintool`).
 
 use crate::config::Config;
 use crate::ctx::overrides::{parent_mut, path_mut};
@@ -22,6 +22,8 @@ usage: vibebms [<chart>] [options]
        vibebms songs scan
        vibebms songs list [--json]
        vibebms export video <chart> [--replay <slot>] [--out <file>] [--size WxH] [--fps <fps>]
+       vibebms skin check <file|dir>... [--json] [--deny warnings] [...]
+       vibebms skin render <skin file> [--time <ms>] [--size WxH] [--out <file.png>] [...]
 
   <chart>                     play this chart at start (song select after it)
   -a, --autoplay              autoplay it (no chart: AUTOPLAY on in song select)
@@ -46,6 +48,10 @@ viewer for BMS editors (uBMplay's command line):
   songs list [--json]         list the library as last scanned and exit
   export video <chart> ...    render its autoplay or a replay to a video file
                               (`vibebms export video --help`)
+  skin check <file|dir>...    load skin files as the game does and say what it does not
+                              show, or shows otherwise (`vibebms skin check --help`)
+  skin render <skin file>     draw a skin's screen into a PNG picture, with no GPU
+                              (`vibebms skin render --help`)
   -h, --help                  this text";
 
 /// What the command line asks for.
@@ -303,6 +309,11 @@ pub fn run_before_window(paths: &crate::paths::Paths) -> Result<Launch, i32> {
     if args.first().is_some_and(|a| a == "export") {
         attach_console();
         return Err(super::export::run(paths, &args[1..]));
+    }
+    #[cfg(desktop)]
+    if args.first().is_some_and(|a| a == "skin") {
+        attach_console();
+        return Err(super::skintool::run(paths, &args[1..]));
     }
     let cli = match Cli::parse(&args) {
         Ok(c) => c,

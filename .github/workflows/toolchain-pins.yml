@@ -9,18 +9,25 @@
 # libdmg-hfsplus's head once it has been the head for 7 days, as Dependabot
 # waits (.github/dependabot.yml): the update is merged with no person looking.
 # What comes with no date has no waiting time: the NDK and build-tools
-# (sdkmanager's list), the images' digests, what a runner image has.
+# (sdkmanager's list), the images' digests and the snapshot, what a runner
+# image has. Those the release builds run in or with (the images, their
+# packages, the NDK, the build-tools' apksigner) wait for a person. What a
+# runner image has is merged: the release jobs run on that image whichever of
+# its tools the pin picks.
 #
 # What it finds goes into at most two pull requests, each one commit on the
 # default branch that changes only pins (tools/repro_pins.py choose):
 # - toolchain-pins/update: newer tools on the same runner labels (Xcode within
-#   its major), the images' new digests, the snapshot, the Android tools
-#   within their majors. The merge job merges it once CI has passed on it.
+#   its major, MSVC, the Windows SDK), cargo-ndk, the JDK and Gradle within
+#   their majors, libdmg-hfsplus's commit. The merge job merges it once CI has
+#   passed on it.
 # - toolchain-pins/major: a newer runner label with its newest tools, a new
-#   major version of Xcode or an Android tool. Held for a person, like a
-#   Dependabot major update: a new image or major brings a new SDK, linker and
-#   defaults, which CI's builds pass but cannot judge (behaviour on users'
-#   systems, the oldest systems supported).
+#   major version of Xcode or an Android tool, the images' new digests, the
+#   snapshot and tools/linux-arm64.lock made again, a new NDK or build-tools.
+#   Held for a person, like a Dependabot major update: a new image or major
+#   brings a new SDK, linker and defaults, which CI's builds pass but cannot
+#   judge (behaviour on users' systems, the oldest systems supported); what
+#   comes with no waiting time had no week to be withdrawn or reported.
 # Each run makes the branches again from the default branch (a pull request
 # whose pins are current is closed). Pull requests and pushes made with
 # GITHUB_TOKEN start no workflow, so CI is dispatched on the branch (ci.yml's
@@ -232,7 +239,8 @@ jobs:
             jq -r --arg before "$before" 'first(.[] | select(.timestamp[:19] <= $before) | .version_data | "\(.major).\(.minor).\(.security)") // empty')" || v=""
           release JAVA_VERSION "$v"
           # the newest NDK and build-tools on sdkmanager's stable channel (its
-          # list has no dates: no waiting time for these)
+          # list has no dates: no waiting time for these, which wait for a
+          # person instead)
           get -o repo.xml https://dl.google.com/android/repository/repository2-3.xml &&
             python3 -I - repo.xml >> facts.txt <<'EOF' || { echo "::warning::NDK_VERSION, BUILD_TOOLS_VERSION: no list of sdkmanager's packages"; failed=1; }
           import re, sys, xml.etree.ElementTree as ET
@@ -276,7 +284,7 @@ jobs:
           }
           # (a tag names one digest, with no time and no earlier one to take
           # instead: no waiting time for the images, nor for the snapshot,
-          # which is the archive as it is now)
+          # which is the archive as it is now; they wait for a person instead)
           if [ "$IMAGES" = true ] || { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%-d)" -le 7 ]; }; then
             for key in LINUX_IMAGE_X64 LINUX_IMAGE_ARM64 PORTABLE_IMAGE_X64 PORTABLE_IMAGE_ARM64 WEB_IMAGE; do
               ref="${!key}" ref="${ref%@*}"
@@ -367,17 +375,18 @@ jobs:
           cat "$RUNNER_TEMP/facts.txt"
           python3 -I tools/repro_pins.py choose tools/repro.env "$RUNNER_TEMP/facts.txt" \
             "$RUNNER_TEMP/update.env" "$RUNNER_TEMP/major.env" | tee "$RUNNER_TEMP/changes.tsv"
-          # the new lock of linux-arm64 goes with the update when that pins its image
+          # the new lock of linux-arm64 goes with the major pull request, which
+          # pins its image (new packages wait for a person, as the snapshot does)
           cp tools/linux-arm64.lock "$RUNNER_TEMP/update.lock"
           cp tools/linux-arm64.lock "$RUNNER_TEMP/major.lock"
           new=lock/linux-arm64.lock
           if [ -f "$new" ]; then
-            image="$(sed -n 's/^LINUX_IMAGE_ARM64=//p' "$RUNNER_TEMP/update.env")"
+            image="$(sed -n 's/^LINUX_IMAGE_ARM64=//p' "$RUNNER_TEMP/major.env")"
             if [ "$(sed -n 's/^# image: //p' "$new")" != "$image" ]; then
-              echo "::warning::the new lock is for another image than the update's"
+              echo "::warning::the new lock is for another image than the major pull request's"
             elif ! diff -q <(grep -v '^# resolved' "$new") <(grep -v '^# resolved' tools/linux-arm64.lock) > /dev/null; then
-              cp "$new" "$RUNNER_TEMP/update.lock"
-              printf 'update\ttools/linux-arm64.lock\t%s packages\t%s packages\n' "$(grep -vc '^#' tools/linux-arm64.lock)" \
+              cp "$new" "$RUNNER_TEMP/major.lock"
+              printf 'major\ttools/linux-arm64.lock\t%s packages\t%s packages\n' "$(grep -vc '^#' tools/linux-arm64.lock)" \
                 "$(grep -vc '^#' "$new")" | tee -a "$RUNNER_TEMP/changes.tsv"
             fi
           fi
@@ -417,9 +426,9 @@ jobs:
               echo "$changes"
               echo
               if [ "$kind" = major ]; then
-                echo "Held for review (a new runner image or major version): merge it by hand once CI has passed."
+                echo "Held for review (a new runner image or major version; an image's new digest, the snapshot and the lock, the NDK or the build-tools, which come with no waiting time): merge it by hand once CI has passed."
               else
-                echo "Merged by this workflow once the CI run it started on it passes."
+                echo "Merged by this workflow once the CI run it started on it passes (tools released 7 days ago or more, and the runner images' own)."
               fi
               echo
               echo "Made by the Toolchain pins workflow (.github/workflows/toolchain-pins.yml); its next run makes it again from $BASE."
@@ -495,7 +504,8 @@ jobs:
             exit 0
           fi
           # one commit on the default branch that changes only pins' values
-          # (and the lock of linux-arm64, made again for its image)
+          # (a lock of linux-arm64 made again is held by the check: it goes
+          # with the major pull request)
           gh api "repos/$REPO/compare/$BASE...$SHA" > "$RUNNER_TEMP/compare.json"
           q() { jq -r "$1" "$RUNNER_TEMP/compare.json"; }
           ahead=$(q .ahead_by) files=$(q '[.files[].filename | select(. != "tools/linux-arm64.lock")] | join(",")')

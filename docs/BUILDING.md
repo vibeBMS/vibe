@@ -155,7 +155,8 @@ without wasm-opt, plus the CJK fonts (see Reproducible builds).
   `platform/`, `app/` and `browser/`, the lines of code with a platform condition (a `cfg` naming a target or one of
   `build.rs`'s groups, such as `desktop`), and apart from them the lines naming a constant that stands for one
   (`platform::IS_WEB`, `ctx::IN_APP_BROWSER`): a count above the one the script lists fails (put the difference behind
-  `platform/`), and so does one below it, so the listed number is lowered. Skins' parsing, loading and scripting
+  `platform/`), and so does one below it, so the listed number is lowered. The skin crate's lines with a platform
+  condition are counted likewise, as one unit (`vibebms-skin`). Skins' parsing, loading and scripting
   (and the image and archive formats skins come in) are in their own crate, `crates/vibebms-skin`, below the app: the
   compiler, not only the script, keeps them from using the app. They read files through `vibebms_skin::fs`, which the
   app points at its own file system (`skin::install`, at start); the app's `skin/` draws them and re-exports the
@@ -732,22 +733,43 @@ files only through `tools/build_release.sh`. Both are moved for you:
   `tools/linux-arm64.lock` resolved again in its image. Where the registry gives a time it waits 7 days, as
   Dependabot does: the newest release of cargo-ndk (crates.io), Gradle and the JDK (Adoptium) that is that old, and
   the head libdmg-hfsplus's default branch had 7 days ago (GitHub's record of the pushes, not the dates written in
-  the commits); a pin that is already newer stays. The NDK and build-tools (sdkmanager's list), the digests and what
-  the runner images have come with no time and are taken as found. A registry that does not answer, or answers
-  something else, leaves its pin and fails the `registries` job (the other pins move all the same).
+  the commits); a pin that is already newer stays. The NDK and build-tools (sdkmanager's list), the digests, the
+  snapshot and what the runner images have come with no time and are taken as found. A registry that does not
+  answer, or answers something else, leaves its pin and fails the `registries` job (the other pins move all the same).
   `tools/repro_pins.py` takes for a pin only a value that looks like one (a version is numbers and dots, an image
   `<repository>[:<tag>]@sha256:<digest>`, a commit 40 hex digits) and splits the changes
   into two pull requests, each one commit that changes only pins, on which the workflow dispatches CI (a pull request
   made with `GITHUB_TOKEN` starts none, and its pull request's CI waits for a person's approval):
-  `toolchain-pins/update` (newer tools on the same labels, Xcode and the Android tools within their major versions,
-  digests, the snapshot), which the workflow's merge job merges once that CI run passes (it waits for it: such a run
-  starts no other workflow), after checking with the default branch's `tools/repro_pins.py` that only pins' values
-  changed, each to a value that looks like one; and
-  `toolchain-pins/major` (a new runner label with its tools, a new major version), which waits for a person, as a
-  Dependabot major update does. Each run makes both again from the default branch, and closes one whose pins are
+  `toolchain-pins/update` (newer tools on the same labels: Xcode within its major version, MSVC, the Windows SDK;
+  cargo-ndk, the JDK and Gradle within their major versions; libdmg-hfsplus's commit), which the workflow's merge job
+  merges once that CI run passes (it waits for it: such a run starts no other workflow), after checking with the
+  default branch's `tools/repro_pins.py` that only pins' values changed, each to a value that looks like one, and
+  that none of them is held; and
+  `toolchain-pins/major` (a new runner label with its tools, a new major version, and what comes with no time to wait
+  for and goes into the release builds: the images' new digests, `UBUNTU_SNAPSHOT` and `tools/linux-arm64.lock`
+  made again, a new NDK or build-tools), which waits for a person, as a Dependabot major update does. Each run makes
+  both again from the default branch, and closes one whose pins are
   current. It takes as its own only an open pull request from this repository's branch that the workflow opened
   (`github-actions`): a fork's pull request with a head branch of the same name is left alone. It needs Settings ›
   Actions › General › "Allow GitHub Actions to create and approve pull requests".
+
+What is merged with no person looking, and what waits for one:
+- Merged once CI has passed: Dependabot's minor and patch updates of the crates and of the Android build's Gradle
+  dependencies, and a new Rust release, each 7 days old (the project's own `bmseeker` moves by commit, with no
+  waiting time); and the Toolchain pins workflow's `toolchain-pins/update`, of the tools that have a date and are 7
+  days old (cargo-ndk, the JDK, Gradle, libdmg-hfsplus's commit) and those of the pinned runner images (the release
+  jobs run on those images whichever of their tools the pins pick).
+- Held for a person: a new major version (Dependabot's, as `.github/workflows/dependabot-merge.yml` reads it, and a
+  pin's); a dependency's move from one commit to another; every GitHub Actions update, and any Dependabot pull request
+  whose commit changes a file under `.github/` (or whose list of files may be cut short: GitHub lists 300 a page),
+  as actions run in the jobs that build, sign and publish the releases; and in `toolchain-pins/major` the images'
+  new digests, `UBUNTU_SNAPSHOT` and `tools/linux-arm64.lock`, the NDK and the build-tools, which come with no time
+  to wait for and make (or, apksigner, sign) the releases' files.
+- The releases themselves are signed and published by each push to the default branch, with no one approving them.
+  A maintainer who wants that can add a required reviewer to the `update-signing` environment (Settings ›
+  Environments): the `sign-update` job of every push to the default branch, and so the nightly that waits for it,
+  then waits for that approval.
+  The repository does not do this (nor does it give `release` a reviewer: Android signing, above).
 
 A runner image that no longer has the pinned Xcode, MSVC toolset or SDK stops those builds in CI, saying which pin
 and what the image has; the workflow's next run (or one started by hand) moves it. `tools/linux-arm64.lock` names the

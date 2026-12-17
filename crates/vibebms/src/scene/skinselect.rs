@@ -375,7 +375,7 @@ impl SkinSelectScene {
 }
 
 /// What a previewed skin sees: its start, nothing playing.
-pub(super) struct PreviewState;
+pub(crate) struct PreviewState;
 
 impl SkinState for PreviewState {
     fn timer(&self, id: i32) -> Option<i64> {

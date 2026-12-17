@@ -104,6 +104,29 @@ pub fn is_dir(p: &Path) -> bool {
     files().is_dir(p)
 }
 
+/// `p`, below `root` by its path, is outside it once links are followed:
+/// outside the skins folder and the skin's own folder in it (which may
+/// be a link to where the skin is kept). Files the machine's file system
+/// does not have, built-in ones or those in archives, are not.
+pub fn links_outside(p: &Path, root: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(file), Some(real_root)) = (real(p), real(root)) else {
+        return false;
+    };
+    let rel = p.strip_prefix(root).ok();
+    let skin_dir = (rel.filter(|r| r.components().count() > 1))
+        .and_then(|r| r.components().next())
+        .and_then(|c| real(&root.join(c)));
+    !(file.starts_with(real_root) || skin_dir.is_some_and(|d| file.starts_with(d)))
+}
+
+/// A file is there: [`is_file`], or one the file system reads but does
+/// not list (a built-in file, one in a `.dxa` or a song's archive).
+pub fn is_there(p: &Path) -> bool {
+    // (a device or a pipe on the machine is not read: it may not end)
+    is_file(p) || (std::fs::metadata(p).is_err() && read_head(p, 1).is_ok())
+}
+
 /// [`Files::stamp`].
 pub fn stamp(p: &Path) -> (i64, i64) {
     files().stamp(p)
@@ -282,7 +305,37 @@ impl StdFiles {
             "{}: a built-in file, read before the game's files were installed",
             p.display()
         );
+        if p.starts_with(BUILTIN) || in_archive(p) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                log::error!(
+                    "{}: read before the game's files were installed: not found",
+                    p.display()
+                );
+            });
+        }
     }
+}
+
+/// The extensions of the archives songs are read from.
+const ARCHIVE_EXTS: [&str; 8] = ["zip", "7z", "rar", "lzh", "lha", "tar", "tgz", "tar.gz"];
+
+/// `p` is in a song's archive: a folder of its path is an archive's name
+/// marked with `!` (`pack.zip!/Song/x.bme`).
+fn in_archive(p: &Path) -> bool {
+    p.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        let Some(name) = name.strip_suffix('!') else {
+            return false;
+        };
+        ARCHIVE_EXTS.iter().any(|e| {
+            let at = name.len().saturating_sub(e.len() + 1);
+            name.len() > e.len() + 1
+                && name.is_char_boundary(at)
+                && name[at..].starts_with('.')
+                && name[at + 1..].eq_ignore_ascii_case(e)
+        })
+    })
 }
 
 impl Files for StdFiles {
@@ -556,6 +609,28 @@ mod tests {
 
     /// What is read with `std::fs` has no built-in files: one asked of it
     /// is a file system not installed, which debug builds stop at.
+    /// The paths of files in songs' archives, which only the game reads.
+    #[test]
+    fn archive_paths() {
+        for p in [
+            "/s/pack.zip!/Song/x.bme",
+            "pack.TAR.GZ!",
+            "a/b.Lzh!/c",
+            "x.7z!/y.7z!/z",
+        ] {
+            assert!(in_archive(Path::new(p)), "{p}");
+        }
+        for p in [
+            "/s/pack.zip/x",
+            "/s/Wow!/x.bme",
+            "/s/.zip!/x",
+            "/s/a.zipx!/x",
+            "/s/zip!/x",
+        ] {
+            assert!(!in_archive(Path::new(p)), "{p}");
+        }
+    }
+
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a built-in file")]

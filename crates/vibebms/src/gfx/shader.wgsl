@@ -1,3 +1,6 @@
+// `soft.rs` draws as this shader does on the CPU (`fs_main`, `fs_sdf`
+// there): a change here is made there too.
+
 struct Uniforms {
     screen: vec2<f32>,
     _pad: vec2<f32>,

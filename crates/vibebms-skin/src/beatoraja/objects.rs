@@ -4,6 +4,7 @@
 use super::files::{load_bmfont, skin_path, FilePath};
 use super::songlist::songlist;
 use super::*;
+use crate::findings::report;
 
 pub(super) struct Ctx<'a> {
     pub sk: &'a Value,
@@ -45,6 +46,9 @@ impl<'a> Ctx<'a> {
         };
         for src in arr(sk.get("source")) {
             let p = skin_path(home, fps, files, s(src, "path"));
+            if p.is_none() {
+                outside(s(src, "path"));
+            }
             cx.source_index.insert(id_of(src), cx.images.len());
             cx.images.push(p);
         }
@@ -70,7 +74,11 @@ impl<'a> Ctx<'a> {
     }
 
     pub(super) fn src(&self, def: &Value) -> Option<Src> {
-        let img = *self.source_index.get(&key(def.get("src")?)?)?;
+        let id = key(def.get("src")?)?;
+        let Some(&img) = self.source_index.get(&id) else {
+            report("image-missing", || format!("source {id:?} is not declared"));
+            return None;
+        };
         let (iw, ih) = self.images.size(img)?;
         let (x, y) = (i(def, "x", 0) as f32, i(def, "y", 0) as f32);
         let w = match i(def, "w", -1) {
@@ -106,6 +114,7 @@ impl<'a> Ctx<'a> {
 
     /// beatoraja destinations are y-up; ours are y-down.
     pub(super) fn dst(&self, d: &Value) -> Dst {
+        crate::lr2::note_blend(i(d, "blend", 0));
         let mut out = Dst {
             blend: crate::geom::Blend::from_skin(i(d, "blend", 0) as i32),
             center: i(d, "center", 0).clamp(0, 9) as usize,
@@ -188,6 +197,7 @@ impl<'a> Ctx<'a> {
         if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("fnt")) {
             return None;
         }
+        let checking = crate::findings::active() && !self.bitmap_fonts.contains_key(&p);
         if let Some(i) = self.bitmap_fonts.get(&p) {
             return *i;
         }
@@ -198,6 +208,14 @@ impl<'a> Ctx<'a> {
             let base = self.images.len();
             for page in pages {
                 let size = (self.images.measure)(&page);
+                if checking && size.is_none() && !page.as_os_str().is_empty() {
+                    report("image-missing", || {
+                        format!(
+                            "font page {} is not there or cannot be read",
+                            page.display()
+                        )
+                    });
+                }
                 self.images.push_measured(page, size);
             }
             for g in font.glyphs.values_mut() {
@@ -206,6 +224,14 @@ impl<'a> Ctx<'a> {
             fonts.push(font);
             fonts.len() - 1
         });
+        if checking && font.is_none() {
+            report("font-unreadable", || {
+                format!(
+                    "{} is not there or is no font: its text is not drawn",
+                    p.display()
+                )
+            });
+        }
         self.bitmap_fonts.insert(p, font);
         font
     }
@@ -214,13 +240,33 @@ impl<'a> Ctx<'a> {
     /// skin's `font` list); bitmap fonts are not drawn with.
     pub(super) fn face(&self, t: &Value) -> Option<PathBuf> {
         let f = self.find("font", &key(t.get("font")?)?)?;
-        let p = skin_path(self.home, self.fps, self.files, s(f, "path"))?;
+        let Some(p) = skin_path(self.home, self.fps, self.files, s(f, "path")) else {
+            outside(s(f, "path"));
+            return None;
+        };
         let ext = p
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        (matches!(ext.as_str(), "ttf" | "otf" | "ttc") && crate::fs::readable(&p, crate::FONT_MAX))
-            .then_some(p)
+        let face = matches!(ext.as_str(), "ttf" | "otf" | "ttc");
+        let readable = face && crate::fs::readable(&p, crate::FONT_MAX);
+        if face && crate::findings::active() && !(readable && crate::fs::is_there(&p)) {
+            match crate::fs::is_there(&p) && crate::fs::readable(&p, u64::MAX) {
+                true => report("font-too-large", || {
+                    format!(
+                        "{} is over 64 MiB: its text is drawn with the built-in font",
+                        p.display()
+                    )
+                }),
+                false => report("font-unreadable", || {
+                    format!(
+                        "{} is not there or cannot be read: its text is drawn with the built-in font",
+                        p.display()
+                    )
+                }),
+            }
+        }
+        readable.then_some(p)
     }
 
     pub(super) fn number_kind(&self, def: &Value) -> Option<Kind> {
@@ -254,6 +300,16 @@ impl<'a> Ctx<'a> {
                 },
             },
         })
+    }
+}
+
+/// Say that the file a skin names as `path` is outside the skins folder
+/// (none named: nothing to say).
+fn outside(path: &str) {
+    if !path.is_empty() {
+        report("path-outside-skins", || {
+            format!("{path:?} is outside the skins folder: not read")
+        });
     }
 }
 
@@ -474,12 +530,16 @@ const FAMILIES: [Family; 15] = [
     judge,
 ];
 
-/// The object of destination `d`.
-fn object(cx: &mut Ctx, skin: &mut Skin, d: &Value, id: &str, dst: &mut Dst) -> Option<Kind> {
-    FAMILIES
-        .iter()
-        .find_map(|f| f(cx, skin, d, id, dst))
-        .flatten()
+/// The object of destination `d`: `None` when no family knows its id,
+/// `Some(None)` when the one that does cannot make it.
+fn object(
+    cx: &mut Ctx,
+    skin: &mut Skin,
+    d: &Value,
+    id: &str,
+    dst: &mut Dst,
+) -> Option<Option<Kind>> {
+    FAMILIES.iter().find_map(|f| f(cx, skin, d, id, dst))
 }
 
 fn image(cx: &mut Ctx, _: &mut Skin, _: &Value, id: &str, _: &mut Dst) -> Option<Option<Kind>> {
@@ -771,7 +831,13 @@ fn judge(cx: &mut Ctx, skin: &mut Skin, _: &Value, id: &str, _: &mut Dst) -> Opt
 pub(super) fn add_object(cx: &mut Ctx, skin: &mut Skin, d: &Value) {
     let id = id_of(d);
     let mut dst = cx.dst(d);
-    let Some(kind) = object(cx, skin, d, &id, &mut dst) else {
+    let made = object(cx, skin, d, &id, &mut dst);
+    if made.is_none() {
+        report("unsupported-object", || {
+            format!("{id:?} names no image, number, text or other object the game draws")
+        });
+    }
+    let Some(kind) = made.flatten() else {
         log::debug!("{}: unsupported object {id}", skin.path.display());
         return;
     };

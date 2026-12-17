@@ -293,7 +293,8 @@ impl Gpu {
             alpha: wgpu::BlendComponent::OVER,
         };
         use wgpu::{BlendFactor as F, BlendOperation as O};
-        // indexed by `Blend`
+        // indexed by `Blend`; `soft.rs` blends the same way on the CPU
+        // (`blend`): a change here is made there too
         let blends = [
             wgpu::BlendState::ALPHA_BLENDING,
             color(F::SrcAlpha, F::One, O::Add),
@@ -307,6 +308,7 @@ impl Gpu {
             .next_multiple_of(device.limits().min_uniform_buffer_offset_alignment as u64);
         let sdf_cap = 16;
         let (sdf_buf, sdf_bind) = sdf_buffer(&device, &sdf_layout, sdf_stride * sdf_cap);
+        // (`soft.rs` samples as this one does)
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
             mag_filter: wgpu::FilterMode::Linear,
