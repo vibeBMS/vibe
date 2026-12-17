@@ -17,9 +17,9 @@ fork, the fonts, UnRAR) is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Made by `tools/gen_licenses.sh` with cargo-about, from Cargo.lock and
 about.toml: do not edit it (CI checks that it is current).
 
-505 crates, 31 licence texts (each once, then the crates under it):
+507 crates, 31 licence texts (each once, then the crates under it):
 
-- Apache License 2.0 (`Apache-2.0`): 341 crates, 8 texts
+- Apache License 2.0 (`Apache-2.0`): 343 crates, 8 texts
 - BSD 2-Clause "Simplified" License (`BSD-2-Clause`): 1 crate, 1 text
 - BSD 3-Clause "New" or "Revised" License (`BSD-3-Clause`): 4 crates, 3 texts
 - Creative Commons Zero v1.0 Universal (`CC0-1.0`): 1 crate, 1 text
@@ -638,6 +638,8 @@ limitations under the License.
   - Copyright (c) Microsoft Corporation.
 - `windows-numerics` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
   - Copyright (c) Microsoft Corporation.
+- `windows-reference` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
+  - Copyright (c) Microsoft Corporation.
 - `windows-result` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
   - Copyright (c) Microsoft Corporation.
 - `windows-strings` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
@@ -647,6 +649,8 @@ limitations under the License.
 - `windows-targets` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
   - Copyright (c) Microsoft Corporation.
 - `windows-threading` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
+  - Copyright (c) Microsoft Corporation.
+- `windows-time` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
   - Copyright (c) Microsoft Corporation.
 - `windows-version` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs
   - Copyright (c) Microsoft Corporation.
