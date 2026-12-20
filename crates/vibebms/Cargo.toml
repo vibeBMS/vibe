@@ -127,7 +127,7 @@ fontdue = "0.9"
 # archives for tests
 bmseeker = { workspace = true, features = ["testkit"] }
 # 7z archives made for tests (the version BMSeeker reads)
-sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["compress"] }
 # animated PNG and WebP fixtures for the image tests (the versions image uses)
 png = "0.18"
 image-webp = "0.2"
