@@ -399,7 +399,7 @@ dependencies = [
  "md-5",
  "serde",
  "serde_json",
- "sevenz-rust2",
+ "sevenz-rust2 0.27.0",
  "sha2 0.11.3",
  "tar",
  "unicode-normalization",
@@ -4186,6 +4186,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sevenz-rust2"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e57bd0f008a91a24392b2203960371e8b505bf226a4745bab1b10c0dad2781"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5116,7 +5128,7 @@ dependencies = [
  "self-replace",
  "serde",
  "serde_json",
- "sevenz-rust2",
+ "sevenz-rust2 0.29.0",
  "sha2 0.11.3",
  "sys-locale",
  "toml 1.2.3+spec-1.1.0",
