@@ -105,6 +105,9 @@ pub(super) struct Mount {
     /// file (a video for ffmpeg).
     #[cfg(not(target_arch = "wasm32"))]
     spill: Mutex<Option<PathBuf>>,
+    /// In tests, the thread (test) it was unpacked for: see [`ours`].
+    #[cfg(test)]
+    owner: std::thread::ThreadId,
 }
 
 enum Files {
@@ -245,9 +248,11 @@ fn prepare_folders(want: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     {
         let mut st = state();
         st.mounts.retain(|m| {
-            want.iter()
-                .zip(&stamps)
-                .any(|((a, f), s)| m.archive == *a && m.folder == *f && m.stamp == *s)
+            !ours(m)
+                || want
+                    .iter()
+                    .zip(&stamps)
+                    .any(|((a, f), s)| m.archive == *a && m.folder == *f && m.stamp == *s)
         });
         have.extend(st.mounts.iter().cloned());
     }
@@ -269,8 +274,10 @@ pub fn retain(chart: Option<&Path>) {
     let gone: Vec<Arc<Mount>> = {
         let mut st = state();
         let (kept, gone) = std::mem::take(&mut st.mounts).into_iter().partition(|m| {
-            keep.as_ref()
-                .is_some_and(|(a, f)| m.archive == *a && m.folder == *f)
+            !ours(m)
+                || keep
+                    .as_ref()
+                    .is_some_and(|(a, f)| m.archive == *a && m.folder == *f)
         });
         st.mounts = kept;
         gone
@@ -343,7 +350,22 @@ fn mount(archive: &Path, folder: &Path, stamp: (i64, i64)) -> io::Result<Mount> 
         files,
         #[cfg(not(target_arch = "wasm32"))]
         spill: Mutex::new(None),
+        #[cfg(test)]
+        owner: std::thread::current().id(),
     })
+}
+
+/// Whether a song unpacked is this thread's to let go. The songs unpacked
+/// are the process's, and tests run at once: in tests, a test lets go of
+/// its own songs only, not of another's it is reading.
+fn ours(m: &Mount) -> bool {
+    #[cfg(test)]
+    return m.owner == std::thread::current().id();
+    #[cfg(not(test))]
+    {
+        let _ = m;
+        true
+    }
 }
 
 /// A new folder in `cache/unpacked/` (named for this run, `kind` and a
