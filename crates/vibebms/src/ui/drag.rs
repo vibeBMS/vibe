@@ -39,7 +39,7 @@ impl DragScroll {
             return None;
         }
         self.moved |= (y - self.y).abs() > slop;
-        self.moved.then(|| self.scroll - (y - self.y) / unit)
+        self.moved.then_some(self.scroll - (y - self.y) / unit)
     }
 
     /// Whether pointer `id` lifting is a tap of this press (it did not

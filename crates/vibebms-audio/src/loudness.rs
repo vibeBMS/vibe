@@ -167,7 +167,7 @@ impl Meter {
         let lufs = |ms: f64| -0.691 + 10.0 * ms.log10();
         let mean = |v: &mut dyn Iterator<Item = f64>| {
             let (s, n) = v.fold((0.0, 0usize), |(s, n), x| (s + x, n + 1));
-            (n > 0).then(|| s / n as f64)
+            (n > 0).then_some(s / n as f64)
         };
         let above = |gate: f64| {
             self.blocks

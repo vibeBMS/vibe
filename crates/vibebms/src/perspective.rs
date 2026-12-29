@@ -140,7 +140,7 @@ impl Fan {
     pub fn depth(&self, y: f32) -> Option<f32> {
         let f = (self.base_y - y) / self.len.max(1e-3);
         let den = 1.0 + self.k - self.k * f;
-        (den > 1e-6).then(|| f / den)
+        (den > 1e-6).then_some(f / den)
     }
 
     /// Lane space (u, d) of a screen point.

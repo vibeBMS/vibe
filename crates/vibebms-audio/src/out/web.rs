@@ -144,7 +144,7 @@ impl Clock {
                 let ctx_t = js_f64(&ts, "contextTime")?;
                 let perf_t = js_f64(&ts, "performanceTime")?;
                 let perf_now = web_sys::window()?.performance()?.now();
-                (ctx_t > 0.0).then(|| ctx_t + (perf_now - perf_t) / 1000.0)
+                (ctx_t > 0.0).then_some(ctx_t + (perf_now - perf_t) / 1000.0)
             })
             .unwrap_or_else(|| {
                 let lat = js_f64(ctx, "outputLatency")

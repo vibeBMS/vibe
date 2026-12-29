@@ -434,7 +434,7 @@ impl<'a> Convert<'a> {
     ) -> Convert<'a> {
         let ch = channels.max(1) as usize;
         let out_ch = ch.min(2);
-        let ratio = (sr != rate && sr != 0).then(|| sr as f64 / rate as f64);
+        let ratio = (sr != rate && sr != 0).then_some(sr as f64 / rate as f64);
         let cap =
             usize::try_from((rate as u64).saturating_mul(budget.longest)).unwrap_or(usize::MAX);
         let stated = frames.map_or(0, |f| (f as f64 / ratio.unwrap_or(1.0)) as usize);
