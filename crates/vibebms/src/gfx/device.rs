@@ -139,7 +139,7 @@ impl Gpu {
             .formats
             .iter()
             .copied()
-            .find(|f| !f.is_srgb())
+            .find(|f| !f.has_srgb_suffix())
             .unwrap_or(caps.formats[0]);
         let size = crate::platform::screen::drawable_size(&window);
         let present_mode = choose_present_mode(&caps.present_modes, mode);
@@ -636,6 +636,7 @@ pub(super) fn device_desc<'a>(
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::downlevel_webgl2_defaults()
             .using_resolution(adapter.limits()),
+        default_queue: wgpu::QueueDescriptor { label: Some(label) },
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,

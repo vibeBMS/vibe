@@ -17,9 +17,9 @@ fork, the fonts, UnRAR) is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Made by `tools/gen_licenses.sh` with cargo-about, from Cargo.lock and
 about.toml: do not edit it (CI checks that it is current).
 
-507 crates, 31 licence texts (each once, then the crates under it):
+512 crates, 31 licence texts (each once, then the crates under it):
 
-- Apache License 2.0 (`Apache-2.0`): 343 crates, 8 texts
+- Apache License 2.0 (`Apache-2.0`): 348 crates, 8 texts
 - BSD 2-Clause "Simplified" License (`BSD-2-Clause`): 1 crate, 1 text
 - BSD 3-Clause "New" or "Revised" License (`BSD-3-Clause`): 4 crates, 3 texts
 - Creative Commons Zero v1.0 Universal (`CC0-1.0`): 1 crate, 1 text
@@ -130,7 +130,7 @@ limitations under the License.
 - `as-raw-xcb-connection` (MIT OR Apache-2.0): https://github.com/psychon/as-raw-xcb-connection
 - `autocfg` (Apache-2.0 OR MIT): https://github.com/cuviper/autocfg
 - `base64` (MIT OR Apache-2.0): https://github.com/marshallpierce/rust-base64
-- `bit-set` (Apache-2.0 OR MIT): https://github.com/contain-rs/bit-set, https://github.com/contain-rs/bit-vec
+- `bit-set` (Apache-2.0 OR MIT): https://github.com/contain-rs/bit-vec
 - `bit-vec` (Apache-2.0 OR MIT): https://github.com/contain-rs/bit-vec
 - `bitflags` (MIT OR Apache-2.0): https://github.com/bitflags/bitflags
 - `block-buffer` (MIT OR Apache-2.0): https://github.com/RustCrypto/utils
@@ -339,6 +339,10 @@ limitations under the License.
 - `log` (MIT OR Apache-2.0): https://github.com/rust-lang/log
 - `lzma-rust2` (Apache-2.0): https://github.com/hasenbanck/lzma-rust2/
 - `mach2` (BSD-2-Clause OR MIT OR Apache-2.0): https://github.com/JohnTitor/mach2
+- `macro_rules_attribute` (Apache-2.0 OR MIT OR Zlib): https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+  - Copyright 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+- `macro_rules_attribute-proc_macro` (Apache-2.0 OR MIT OR Zlib): https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+  - Copyright 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
 - `markup5ever` (MIT OR Apache-2.0): https://github.com/servo/html5ever
 - `maybe-dangling` (Zlib OR MIT OR Apache-2.0): https://github.com/danielhenrymantilla/maybe-dangling.rs
   - Copyright 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
@@ -402,6 +406,7 @@ limitations under the License.
 - `owned_ttf_parser` (Apache-2.0): https://github.com/alexheretic/owned-ttf-parser
 - `parking_lot` (MIT OR Apache-2.0): https://github.com/Amanieu/parking_lot
 - `parking_lot_core` (MIT OR Apache-2.0): https://github.com/Amanieu/parking_lot
+- `pastey` (MIT OR Apache-2.0): https://github.com/as1100k/pastey
 - `percent-encoding` (MIT OR Apache-2.0): https://github.com/servo/rust-url/
 - `pin-project` (Apache-2.0 OR MIT): https://github.com/taiki-e/pin-project
 - `pin-project-internal` (Apache-2.0 OR MIT): https://github.com/taiki-e/pin-project
@@ -616,10 +621,12 @@ limitations under the License.
 - `wgpu` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-core` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-core-deps-apple` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
+- `wgpu-core-deps-linux-android-bsd` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-core-deps-wasm` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
-- `wgpu-core-deps-windows-linux-android` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
+- `wgpu-core-deps-windows` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-hal` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-naga-bridge` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
+- `wgpu-sync` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `wgpu-types` (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu
 - `winapi` (MIT OR Apache-2.0): https://github.com/retep998/winapi-rs
 - `windows` (MIT OR Apache-2.0): https://github.com/microsoft/windows-rs

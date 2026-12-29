@@ -86,6 +86,7 @@ impl Offscreen {
             format: FORMAT,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let (mut gpu, gfx) = Gpu::with_device(device, queue, config, &caps, &info, None);
         // (the size's uniforms)
